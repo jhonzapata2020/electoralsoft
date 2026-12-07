@@ -47,6 +47,7 @@ export default function InlineTerritoryBreakdown({
 }: Props) {
   const [selectedJuntaFilter, setSelectedJuntaFilter] = useState<number | 'todas'>('todas');
   const [expandedSectorId, setExpandedSectorId] = useState<number | null>(null);
+  const [toggledJuntas, setToggledJuntas] = useState<Record<number, boolean>>({});
   const [barrioSearch, setBarrioSearch] = useState('');
 
   const usersById = useMemo(() => {
@@ -138,9 +139,9 @@ export default function InlineTerritoryBreakdown({
             const sectorVoters = voters.filter((v) => Number(v.junta_directiva_id) === Number(j.id));
             const hasActivity = sectorLeaders.length > 0 || sectorVoters.length > 0;
             const isExpanded =
-              selectedJuntaFilter !== 'todas' ||
-              expandedSectorId === j.id ||
-              hasActivity;
+              toggledJuntas[j.id] !== undefined
+                ? toggledJuntas[j.id]
+                : selectedJuntaFilter !== 'todas' || hasActivity;
 
             return (
               <div
@@ -151,7 +152,9 @@ export default function InlineTerritoryBreakdown({
               >
                 <button
                   type="button"
-                  onClick={() => setExpandedSectorId(expandedSectorId === j.id ? null : j.id)}
+                  onClick={() =>
+                    setToggledJuntas((prev) => ({ ...prev, [j.id]: !isExpanded }))
+                  }
                   className="w-full px-3.5 py-2.5 flex items-center justify-between gap-2 text-left hover:bg-slate-50 transition"
                 >
                   <div className="flex items-center gap-2 min-w-0">
