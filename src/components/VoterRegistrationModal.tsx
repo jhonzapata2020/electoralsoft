@@ -108,7 +108,12 @@ export default function VoterRegistrationModal({ currentUser, isOpen, onClose, o
             const data = await res.json();
             if (data && data.documento) {
               setDocExists(true);
-              setDocErrorMsg(`⚠️ Ya registrado en la base de datos (${data.nombre_completo}).`);
+              if (data.source === 'usuario') {
+                const rolTxt = data.rol ? data.rol.replace(/_/g, ' ') : 'usuario del sistema';
+                setDocErrorMsg(`⚠️ Ya registrado como ${rolTxt} (${data.nombre_completo}).`);
+              } else {
+                setDocErrorMsg(`⚠️ Ya registrado en la base de datos (${data.nombre_completo}).`);
+              }
             } else {
               setDocExists(false);
               setDocErrorMsg('');

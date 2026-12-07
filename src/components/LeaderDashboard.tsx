@@ -19,10 +19,12 @@ import {
   Check,
   RefreshCw,
   Send,
-  Briefcase
+  Briefcase,
+  Pencil
 } from 'lucide-react';
 import MobileDrawer from './MobileDrawer';
 import TerritorySearchSelect, { TerritorySelection } from './TerritorySearchSelect';
+import EditVoterModal from './EditVoterModal';
 import { getCachedTerritory, registerVoter, getLocalVoters } from '../lib/offline-sync';
 import { supabase } from '../lib/supabase';
 import { useNetworkStatus } from '../hooks/useNetworkStatus';
@@ -78,8 +80,9 @@ export default function LeaderDashboard({ currentUser, voters, onLogout, onVoter
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [saveSuccessMsg, setSaveSuccessMsg] = useState<string | null>(null);
 
-  // Búsqueda en Lista
+  // Búsqueda en Lista y Edición (Sin eliminar)
   const [searchTerm, setSearchTerm] = useState('');
+  const [editingVoter, setEditingVoter] = useState<Votante | null>(null);
   const { isOnline, pendingCount, syncNow } = useNetworkStatus();
 
   // Validación de Cédula en tiempo real
@@ -110,7 +113,12 @@ export default function LeaderDashboard({ currentUser, voters, onLogout, onVoter
             const data = await res.json();
             if (data && data.documento) {
               setDocExists(true);
-              setDocErrorMsg(`⚠️ Ya registrado (${data.nombre_completo}).`);
+              if (data.source === 'usuario') {
+                const rolTxt = data.rol ? data.rol.replace(/_/g, ' ') : 'usuario del sistema';
+                setDocErrorMsg(`⚠️ Ya registrado como ${rolTxt} (${data.nombre_completo}).`);
+              } else {
+                setDocErrorMsg(`⚠️ Ya registrado (${data.nombre_completo}).`);
+              }
             } else {
               setDocExists(false);
               setDocErrorMsg('');
@@ -578,11 +586,11 @@ export default function LeaderDashboard({ currentUser, voters, onLogout, onVoter
                         </div>
                       </div>
 
-                      {/* Botones Táctiles de Acción Rápida (Llamar y WhatsApp) */}
-                      <div className="grid grid-cols-2 gap-2 pt-1 border-t border-slate-100">
+                      {/* Botones Táctiles de Acción Rápida (Llamar, WhatsApp y Editar) */}
+                      <div className="grid grid-cols-3 gap-2 pt-1 border-t border-slate-100">
                         <a
                           href={`tel:${v.telefono}`}
-                          className="py-2.5 px-3 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-800 font-bold text-xs flex items-center justify-center gap-1.5 transition active:scale-95"
+                          className="py-2.5 px-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-800 font-bold text-xs flex items-center justify-center gap-1 transition active:scale-95"
                         >
                           <Phone className="w-3.5 h-3.5 text-[#0080FF]" />
                           <span>Llamar</span>
@@ -593,11 +601,20 @@ export default function LeaderDashboard({ currentUser, voters, onLogout, onVoter
                           )}`}
                           target="_blank"
                           rel="noopener noreferrer"
-                          className="py-2.5 px-3 rounded-xl bg-[#3FBC24]/15 hover:bg-[#3FBC24]/25 text-[#2f961a] font-black text-xs flex items-center justify-center gap-1.5 transition active:scale-95"
+                          className="py-2.5 px-2 rounded-xl bg-[#3FBC24]/15 hover:bg-[#3FBC24]/25 text-[#2f961a] font-black text-xs flex items-center justify-center gap-1 transition active:scale-95"
                         >
                           <Send className="w-3.5 h-3.5" />
                           <span>WhatsApp</span>
                         </a>
+                        <button
+                          type="button"
+                          onClick={() => setEditingVoter(v)}
+                          className="py-2.5 px-2 rounded-xl bg-[#0080FF] hover:bg-[#0070e0] text-white font-black text-xs flex items-center justify-center gap-1 transition active:scale-95 shadow-xs"
+                          title="Editar datos de esta persona (No se puede eliminar)"
+                        >
+                          <Pencil className="w-3.5 h-3.5" />
+                          <span>Editar</span>
+                        </button>
                       </div>
                     </div>
                   );
@@ -656,6 +673,16 @@ export default function LeaderDashboard({ currentUser, voters, onLogout, onVoter
         </button>
       </nav>
 
+      {/* Modal de Edición de Datos para Líder (Solo Editar, Nunca Eliminar) */}
+      <EditVoterModal
+        voter={editingVoter}
+        isOpen={Boolean(editingVoter)}
+        onClose={() => setEditingVoter(null)}
+        onVoterUpdated={(updated) => {
+          onVoterAdded(updated);
+          setEditingVoter(null);
+        }}
+      />
     </div>
   );
 }

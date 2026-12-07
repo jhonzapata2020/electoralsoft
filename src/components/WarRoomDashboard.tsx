@@ -316,8 +316,25 @@ export default function WarRoomDashboard({ currentUser, allVoters, onLogout, onV
 
   const handleCreateSystemUser = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!newNombre.trim() || !newDoc.trim() || !newTel.trim()) {
+    const docTrimmed = newDoc.trim();
+    if (!newNombre.trim() || !docTrimmed || !newTel.trim()) {
       alert('Completa los campos obligatorios');
+      return;
+    }
+
+    // Validación rápida de unicidad de cédula en frontend (usuarios + votantes)
+    const dupUser = systemUsers.find((u) => String(u.documento).trim() === docTrimmed);
+    if (dupUser) {
+      alert(
+        `No se puede registrar: la cédula ${docTrimmed} ya pertenece a ${dupUser.nombre_completo} (${dupUser.rol.replace(/_/g, ' ')}). Solo se permite una vez por cédula.`
+      );
+      return;
+    }
+    const dupVoter = liveVoters.find((v) => String(v.documento).trim() === docTrimmed);
+    if (dupVoter) {
+      alert(
+        `No se puede registrar: la cédula ${docTrimmed} ya está registrada en el censo de votantes (${dupVoter.nombre_completo}).`
+      );
       return;
     }
 

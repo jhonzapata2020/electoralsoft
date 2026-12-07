@@ -1,5 +1,6 @@
 import { NextResponse } from 'next/server';
 import { formatTitleCase } from '@/lib/formatters';
+import { findExistingDocuments } from '@/lib/doc-uniqueness';
 
 const SUPABASE_URL = process.env.NEXT_PUBLIC_SUPABASE_URL || 'https://ikklyhdpdyyewlcwkwjs.supabase.co';
 const SECRET_KEY = process.env.SUPABASE_SERVICE_ROLE_KEY || process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY || '';
@@ -12,23 +13,8 @@ export async function GET(req: Request) {
     const juntaId = searchParams.get('junta_id');
 
     if (doc) {
-      const endpoint = `${SUPABASE_URL}/rest/v1/votantes?documento=eq.${encodeURIComponent(doc)}&select=id,documento,nombre_completo&limit=1`;
-      const res = await fetch(endpoint, {
-        method: 'GET',
-        headers: {
-          'apikey': SECRET_KEY,
-          'Authorization': `Bearer ${SECRET_KEY}`,
-          'Content-Type': 'application/json',
-        },
-        cache: 'no-store',
-      });
-
-      if (!res.ok) {
-        return NextResponse.json({ error: 'Error verificando documento' }, { status: 500 });
-      }
-
-      const data = await res.json();
-      return NextResponse.json(data.length > 0 ? data[0] : null);
+      const matches = await findExistingDocuments(SUPABASE_URL, SECRET_KEY, [doc]);
+      return NextResponse.json(matches.length > 0 ? matches[0] : null);
     }
 
     let endpoint = `${SUPABASE_URL}/rest/v1/votantes?select=*&order=created_at.desc`;
@@ -89,8 +75,10 @@ export async function POST(req: Request) {
     }
 
     // Formatear nombres y profesión en Title Case y serializar profesión en correo
+    const seenDocs = new Set<string>();
     const items = rawItems.map((item: any) => {
-      const { profesion, nombre_completo, ...rest } = item;
+      const { profesion, nombre_completo, documento, ...rest } = item;
+      const docClean = String(documento || '').trim();
       const formattedName = formatTitleCase(nombre_completo);
       const formattedProf = profesion && profesion.trim() ? formatTitleCase(profesion) : null;
       let correoFinal = rest.correo || '';
@@ -99,19 +87,48 @@ export async function POST(req: Request) {
       }
       return {
         ...rest,
+        documento: docClean,
         nombre_completo: formattedName,
         correo: correoFinal || null,
       };
     });
 
-    const endpoint = `${SUPABASE_URL}/rest/v1/votantes?on_conflict=documento`;
+    for (const item of items) {
+      if (!item.documento) {
+        return NextResponse.json({ error: 'El número de cédula es obligatorio.' }, { status: 400 });
+      }
+      if (seenDocs.has(item.documento)) {
+        return NextResponse.json(
+          { error: `La cédula ${item.documento} está repetida en el envío.` },
+          { status: 409 }
+        );
+      }
+      seenDocs.add(item.documento);
+    }
+
+    // Verificar unicidad global en votantes y usuarios_sistema
+    const existingMatches = await findExistingDocuments(
+      SUPABASE_URL,
+      SECRET_KEY,
+      items.map((i) => i.documento)
+    );
+    if (existingMatches.length > 0) {
+      const conflict = existingMatches[0];
+      const msg =
+        conflict.source === 'usuario'
+          ? `La cédula ${conflict.documento} ya está registrada en el sistema (${conflict.rol ? conflict.rol.replace(/_/g, ' ') : 'usuario'}: ${formatTitleCase(conflict.nombre_completo)}). No se permite duplicidad de cédula.`
+          : `La cédula ${conflict.documento} ya está registrada en el censo electoral (${formatTitleCase(conflict.nombre_completo)}).`;
+      return NextResponse.json({ error: msg }, { status: 409 });
+    }
+
+    const endpoint = `${SUPABASE_URL}/rest/v1/votantes`;
     const res = await fetch(endpoint, {
       method: 'POST',
       headers: {
         'apikey': SECRET_KEY,
         'Authorization': `Bearer ${SECRET_KEY}`,
         'Content-Type': 'application/json',
-        'Prefer': 'resolution=merge-duplicates,return=representation',
+        'Prefer': 'return=representation',
       },
       body: JSON.stringify(items),
     });

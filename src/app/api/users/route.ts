@@ -1,5 +1,6 @@
 import { NextResponse } from 'next/server';
 import { formatTitleCase } from '@/lib/formatters';
+import { findExistingDocuments } from '@/lib/doc-uniqueness';
 
 const SUPABASE_URL = process.env.NEXT_PUBLIC_SUPABASE_URL || 'https://ikklyhdpdyyewlcwkwjs.supabase.co';
 const SECRET_KEY = process.env.SUPABASE_SERVICE_ROLE_KEY || process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY || '';
@@ -9,6 +10,12 @@ export async function GET(req: Request) {
   try {
     const { searchParams } = new URL(req.url);
     const juntaId = searchParams.get('junta_id');
+    const doc = searchParams.get('doc');
+
+    if (doc) {
+      const matches = await findExistingDocuments(SUPABASE_URL, SECRET_KEY, [doc]);
+      return NextResponse.json(matches.length > 0 ? matches[0] : null);
+    }
 
     let endpoint = `${SUPABASE_URL}/rest/v1/usuarios_sistema?select=*&order=created_at.desc`;
     if (juntaId) {
@@ -76,6 +83,17 @@ export async function POST(req: Request) {
         { error: 'Acceso Denegado: El rol de Gerente General está reservado exclusivamente para Janier Lloreda Valencia.' },
         { status: 403 }
       );
+    }
+
+    // UNICIDAD GLOBAL DE CÉDULA: No permitir registrar la misma cédula en ningún rol ni si ya está en votantes
+    const existingMatches = await findExistingDocuments(SUPABASE_URL, SECRET_KEY, [docClean]);
+    if (existingMatches.length > 0) {
+      const conflict = existingMatches[0];
+      const msg =
+        conflict.source === 'usuario'
+          ? `La cédula ${docClean} ya está registrada con el rol ${conflict.rol ? conflict.rol.replace(/_/g, ' ') : 'de usuario'} (${formatTitleCase(conflict.nombre_completo)}). Solo se permite una vez por cédula en cualquier rol.`
+          : `La cédula ${docClean} ya está registrada en el censo de votantes (${formatTitleCase(conflict.nombre_completo)}). No se permite duplicidad de cédula.`;
+      return NextResponse.json({ error: msg }, { status: 409 });
     }
 
     const payload = {
