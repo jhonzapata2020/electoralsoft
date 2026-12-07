@@ -36,7 +36,8 @@ import {
   RotateCcw,
   Sparkles,
   SlidersHorizontal,
-  Pencil
+  Pencil,
+  Trash2
 } from 'lucide-react';
 import VoterFilterTopBar from './VoterFilterTopBar';
 import VoterFilterSidebar, {
@@ -182,6 +183,38 @@ export default function WarRoomDashboard({ currentUser, allVoters, onLogout, onV
   const handleInternalVoterAdded = (v: Votante) => {
     setLiveVoters((prev) => [v, ...prev.filter((item) => item.documento !== v.documento)]);
     onVoterAdded(v);
+  };
+
+  const handleDeleteVoter = async (voter: Votante) => {
+    if (currentUser.rol !== 'gerente_general') return;
+    const confirmed = confirm(
+      `¿Seguro que deseas eliminar a ${formatTitleCase(voter.nombre_completo)} (CC ${voter.documento}) del censo?\n\nEsta acción es exclusiva del Gerente General y no se puede deshacer.`
+    );
+    if (!confirmed) return;
+
+    try {
+      const res = await fetch('/api/voters', {
+        method: 'DELETE',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          id: voter.id,
+          documento: voter.documento,
+          requester_rol: currentUser.rol,
+        }),
+      });
+      if (!res.ok) {
+        const err = await res.json();
+        alert(err.error || 'No se pudo eliminar el registro.');
+        return;
+      }
+      setLiveVoters((prev) => prev.filter((item) => item.documento !== voter.documento));
+      if (selectedVoter?.documento === voter.documento) {
+        setInspectorOpen(false);
+        setSelectedVoter(null);
+      }
+    } catch (err: any) {
+      alert('Error de red al eliminar: ' + (err.message || 'Intenta de nuevo'));
+    }
   };
 
   // Métricas en tiempo real con datos de base de datos
@@ -1678,17 +1711,29 @@ ${typeof window !== 'undefined' ? window.location.origin : 'https://electoralsof
                                     <td className="py-2.5 px-3 text-right whitespace-nowrap">
                                       <div className="inline-flex items-center justify-end gap-1.5">
                                         {currentUser.rol === 'gerente_general' && (
-                                          <button
-                                            onClick={(e) => {
-                                              e.stopPropagation();
-                                              setEditingVoter(v);
-                                            }}
-                                            className="px-2.5 py-1.5 bg-[#0080FF] hover:bg-[#0070e0] text-white rounded-lg font-black text-xs flex items-center gap-1 shadow-xs active:scale-95 transition whitespace-nowrap"
-                                            title="Editar campos de este votante (Solo Admin)"
-                                          >
-                                            <Pencil className="w-3.5 h-3.5" />
-                                            <span>Editar</span>
-                                          </button>
+                                          <>
+                                            <button
+                                              onClick={(e) => {
+                                                e.stopPropagation();
+                                                setEditingVoter(v);
+                                              }}
+                                              className="px-2 py-1.5 bg-[#0080FF] hover:bg-[#0070e0] text-white rounded-lg font-black text-xs flex items-center gap-1 shadow-xs active:scale-95 transition whitespace-nowrap"
+                                              title="Editar campos de este votante (Solo Admin)"
+                                            >
+                                              <Pencil className="w-3.5 h-3.5" />
+                                              <span>Editar</span>
+                                            </button>
+                                            <button
+                                              onClick={(e) => {
+                                                e.stopPropagation();
+                                                handleDeleteVoter(v);
+                                              }}
+                                              className="p-1.5 bg-red-50 hover:bg-red-100 text-red-600 border border-red-200 rounded-lg font-bold text-xs flex items-center justify-center active:scale-95 transition shrink-0"
+                                              title="Eliminar registro (Exclusivo Gerente General)"
+                                            >
+                                              <Trash2 className="w-3.5 h-3.5" />
+                                            </button>
+                                          </>
                                         )}
                                         <button
                                           onClick={(e) => {

@@ -243,3 +243,44 @@ export async function PATCH(req: Request) {
     return NextResponse.json({ error: err.message || 'Error al actualizar votante' }, { status: 500 });
   }
 }
+
+// DELETE: Eliminar un votante (Exclusivo para Gerente General en casos excepcionales)
+export async function DELETE(req: Request) {
+  try {
+    const body = await req.json();
+    const { id, documento, requester_rol } = body;
+
+    if (requester_rol !== 'gerente_general') {
+      return NextResponse.json(
+        { error: 'Permiso denegado: Solo el Gerente General puede eliminar registros.' },
+        { status: 403 }
+      );
+    }
+
+    if (!id && !documento) {
+      return NextResponse.json({ error: 'Se requiere ID o Documento para eliminar.' }, { status: 400 });
+    }
+
+    const filterParam = id ? `id=eq.${encodeURIComponent(id)}` : `documento=eq.${encodeURIComponent(documento)}`;
+    const endpoint = `${SUPABASE_URL}/rest/v1/votantes?${filterParam}`;
+
+    const res = await fetch(endpoint, {
+      method: 'DELETE',
+      headers: {
+        'apikey': SECRET_KEY,
+        'Authorization': `Bearer ${SECRET_KEY}`,
+        'Content-Type': 'application/json',
+        'Prefer': 'return=representation',
+      },
+    });
+
+    if (!res.ok) {
+      const errText = await res.text();
+      return NextResponse.json({ error: errText }, { status: res.status });
+    }
+
+    return NextResponse.json({ success: true, message: 'Registro eliminado correctamente.' });
+  } catch (err: any) {
+    return NextResponse.json({ error: err.message || 'Error al eliminar votante' }, { status: 500 });
+  }
+}
