@@ -29,6 +29,7 @@ export default function EditVoterModal({ voter, isOpen, onClose, onVoterUpdated 
   const [telefono, setTelefono] = useState('');
   const [estudio, setEstudio] = useState<NivelEstudio>('bachiller');
   const [profesion, setProfesion] = useState('');
+  const [fechaNacimiento, setFechaNacimiento] = useState('');
   const [barrioId, setBarrioId] = useState<number | ''>('');
   const [veredaId, setVeredaId] = useState<number | ''>('');
   const [correo, setCorreo] = useState('');
@@ -44,6 +45,7 @@ export default function EditVoterModal({ voter, isOpen, onClose, onVoterUpdated 
       setTelefono(voter.telefono || '');
       setEstudio((voter.estudio_realizado as NivelEstudio) || 'bachiller');
       setProfesion(voter.profesion || '');
+      setFechaNacimiento(voter.fecha_nacimiento || '');
       setBarrioId(voter.barrio_id || '');
       setVeredaId(voter.vereda_id || '');
       setCorreo(voter.correo || '');
@@ -76,6 +78,7 @@ export default function EditVoterModal({ voter, isOpen, onClose, onVoterUpdated 
       telefono: telefono.trim(),
       estudio_realizado: estudio,
       profesion: profesion.trim() ? formatTitleCase(profesion) : null,
+      fecha_nacimiento: fechaNacimiento || null,
       correo: correo.trim() || null,
       barrio_id: isUrbano ? Number(barrioId) || null : null,
       vereda_id: !isUrbano ? Number(veredaId) || null : null,
@@ -201,6 +204,19 @@ export default function EditVoterModal({ voter, isOpen, onClose, onVoterUpdated 
                 className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3 py-2.5 text-xs font-bold text-slate-900 focus:bg-white focus:border-[#0080FF] focus:outline-none"
               />
             </div>
+          </div>
+
+          {/* Fecha de Nacimiento (Cumpleaños) */}
+          <div>
+            <label className="text-xs font-black uppercase text-slate-700 tracking-wider block mb-1">
+              Fecha de Nacimiento (Cumpleaños)
+            </label>
+            <input
+              type="date"
+              value={fechaNacimiento}
+              onChange={(e) => setFechaNacimiento(e.target.value)}
+              className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3 py-2.5 text-xs font-bold text-slate-900 focus:bg-white focus:border-[#0080FF] focus:outline-none"
+            />
           </div>
 
           {/* Barrio o Vereda */}

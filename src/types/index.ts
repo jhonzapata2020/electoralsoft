@@ -72,6 +72,7 @@ export interface Votante {
   telefono: string;
   estudio_realizado: NivelEstudio;
   profesion?: string | null;
+  fecha_nacimiento?: string | null;
   correo?: string | null;
   zona: Zona;
   junta_directiva_id?: number | null;

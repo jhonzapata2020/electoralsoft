@@ -50,7 +50,9 @@ import ContactInspectorDrawer from './ContactInspectorDrawer';
 import EditVoterModal from './EditVoterModal';
 import TerritoryDrilldownModal, { DrilldownTarget } from './TerritoryDrilldownModal';
 import InlineTerritoryBreakdown from './InlineTerritoryBreakdown';
+import BirthdaysPanel from './BirthdaysPanel';
 import { formatTitleCase } from '../lib/formatters';
+import { getBirthdayStatus } from '../lib/voter-metadata';
 
 interface Props {
   currentUser: UsuarioSistema;
@@ -60,7 +62,7 @@ interface Props {
 }
 
 export default function WarRoomDashboard({ currentUser, allVoters, onLogout, onVoterAdded }: Props) {
-  const [activeTab, setActiveTab] = useState<'resumen' | 'equipos' | 'usuarios' | 'censo'>('resumen');
+  const [activeTab, setActiveTab] = useState<'resumen' | 'equipos' | 'usuarios' | 'censo' | 'cumpleanos'>('resumen');
   const [systemUsers, setSystemUsers] = useState<UsuarioSistema[]>([]);
   const [loading, setLoading] = useState(false);
   const [searchTerm, setSearchTerm] = useState('');
@@ -458,6 +460,7 @@ ${typeof window !== 'undefined' ? window.location.origin : 'https://electoralsof
         'Teléfono': v.telefono,
         'Nivel Estudio': v.estudio_realizado,
         'Profesión / Oficio': v.profesion ? formatTitleCase(v.profesion) : 'N/A',
+        'Fecha Nacimiento': v.fecha_nacimiento || 'N/A',
         'Zona': v.zona,
         'Barrio / Vereda': barrioReal,
         'Junta Directiva': v.junta_directiva_id ? `Junta #${v.junta_directiva_id}` : 'Rural',
@@ -789,7 +792,30 @@ ${typeof window !== 'undefined' ? window.location.origin : 'https://electoralsof
           >
             Censo de Votantes ({allVoters.length})
           </button>
+          <button
+            onClick={() => setActiveTab('cumpleanos')}
+            className={`pb-2 transition border-b-2 shrink-0 flex items-center gap-1.5 ${
+              activeTab === 'cumpleanos'
+                ? 'border-[#3FBC24] text-[#2f961a]'
+                : 'border-transparent hover:text-slate-800'
+            }`}
+          >
+            <span>🎂 Cumpleaños</span>
+            {liveVoters.filter((v) => getBirthdayStatus(v.fecha_nacimiento).isToday).length > 0 && (
+              <span className="px-1.5 py-0.5 rounded-full bg-[#3FBC24] text-white text-[10px] font-black">
+                {liveVoters.filter((v) => getBirthdayStatus(v.fecha_nacimiento).isToday).length} hoy
+              </span>
+            )}
+          </button>
         </div>
+
+        {/* TAB 4: MÓDULO DE CUMPLEAÑOS DE VOTANTES */}
+        {activeTab === 'cumpleanos' && (
+          <BirthdaysPanel
+            voters={liveVoters}
+            onEditVoter={(voter) => setEditingVoter(voter)}
+          />
+        )}
 
         {/* TAB 1: GRÁFICO CENTRAL Y COLUMNA LATERAL EXACTAMENTE COMO ARISTOTLE */}
         {activeTab === 'resumen' && (

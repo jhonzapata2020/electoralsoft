@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server';
 import { formatTitleCase } from '@/lib/formatters';
 import { findExistingDocuments } from '@/lib/doc-uniqueness';
+import { parseVoterMetadata, serializeVoterMetadata } from '@/lib/voter-metadata';
 
 const SUPABASE_URL = process.env.NEXT_PUBLIC_SUPABASE_URL || 'https://ikklyhdpdyyewlcwkwjs.supabase.co';
 const SECRET_KEY = process.env.SUPABASE_SERVICE_ROLE_KEY || process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY || '';
@@ -39,23 +40,13 @@ export async function GET(req: Request) {
 
     const data = await res.json();
     const mapped = (data || []).map((v: any) => {
-      let profesion = null;
-      let correoClean = v.correo;
-      if (v.correo && v.correo.includes('prof:')) {
-        const match = v.correo.match(/prof:([^|]+)/);
-        if (match) {
-          profesion = formatTitleCase(match[1]);
-          correoClean = v.correo.replace(/prof:[^|]+(\| )?/, '').trim() || null;
-        }
-      } else if (v.correo && !v.correo.includes('@')) {
-        profesion = formatTitleCase(v.correo);
-        correoClean = null;
-      }
+      const meta = parseVoterMetadata(v.correo);
       return {
         ...v,
         nombre_completo: formatTitleCase(v.nombre_completo),
-        profesion,
-        correo: correoClean,
+        profesion: meta.profesion,
+        fecha_nacimiento: meta.fecha_nacimiento,
+        correo: meta.correo,
       };
     });
     return NextResponse.json(mapped);
@@ -74,22 +65,22 @@ export async function POST(req: Request) {
       return NextResponse.json({ error: 'No se enviaron datos para registrar.' }, { status: 400 });
     }
 
-    // Formatear nombres y profesión en Title Case y serializar profesión en correo
+    // Formatear nombres, profesión y fecha_nacimiento (cumpleaños)
     const seenDocs = new Set<string>();
     const items = rawItems.map((item: any) => {
-      const { profesion, nombre_completo, documento, ...rest } = item;
+      const { profesion, fecha_nacimiento, nombre_completo, documento, ...rest } = item;
       const docClean = String(documento || '').trim();
       const formattedName = formatTitleCase(nombre_completo);
-      const formattedProf = profesion && profesion.trim() ? formatTitleCase(profesion) : null;
-      let correoFinal = rest.correo || '';
-      if (formattedProf) {
-        correoFinal = correoFinal ? `prof:${formattedProf} | ${correoFinal}` : `prof:${formattedProf}`;
-      }
+      const correoFinal = serializeVoterMetadata({
+        profesion,
+        fecha_nacimiento,
+        correo: rest.correo,
+      });
       return {
         ...rest,
         documento: docClean,
         nombre_completo: formattedName,
-        correo: correoFinal || null,
+        correo: correoFinal,
       };
     });
 
@@ -145,7 +136,18 @@ export async function POST(req: Request) {
     }
 
     const data = await res.json();
-    return NextResponse.json(Array.isArray(body) ? data : (data[0] || body));
+    const rawCreated = Array.isArray(body) ? data : (data[0] || body);
+    if (Array.isArray(rawCreated)) {
+      return NextResponse.json(rawCreated);
+    }
+    const createdMeta = parseVoterMetadata(rawCreated?.correo);
+    return NextResponse.json({
+      ...rawCreated,
+      nombre_completo: formatTitleCase(rawCreated.nombre_completo),
+      profesion: createdMeta.profesion,
+      fecha_nacimiento: createdMeta.fecha_nacimiento,
+      correo: createdMeta.correo,
+    });
   } catch (err: any) {
     return NextResponse.json({ error: err.message || 'Error al guardar votante' }, { status: 500 });
   }
@@ -162,6 +164,7 @@ export async function PATCH(req: Request) {
       telefono,
       estudio_realizado,
       profesion,
+      fecha_nacimiento,
       correo,
       barrio_id,
       vereda_id,
@@ -176,17 +179,19 @@ export async function PATCH(req: Request) {
     }
 
     const formattedName = nombre_completo ? formatTitleCase(nombre_completo) : undefined;
-    const formattedProf = profesion && profesion.trim() ? formatTitleCase(profesion) : null;
-    let correoFinal = correo || '';
-    if (formattedProf) {
-      correoFinal = correoFinal ? `prof:${formattedProf} | ${correoFinal}` : `prof:${formattedProf}`;
-    }
+    const correoFinal = serializeVoterMetadata({
+      profesion,
+      fecha_nacimiento,
+      correo,
+    });
 
     const updatePayload: any = {};
     if (formattedName !== undefined) updatePayload.nombre_completo = formattedName;
     if (telefono !== undefined) updatePayload.telefono = telefono.trim();
     if (estudio_realizado !== undefined) updatePayload.estudio_realizado = estudio_realizado;
-    if (profesion !== undefined || correo !== undefined) updatePayload.correo = correoFinal || null;
+    if (profesion !== undefined || fecha_nacimiento !== undefined || correo !== undefined) {
+      updatePayload.correo = correoFinal;
+    }
     if (barrio_id !== undefined) updatePayload.barrio_id = barrio_id || null;
     if (vereda_id !== undefined) updatePayload.vereda_id = vereda_id || null;
     if (junta_directiva_id !== undefined) updatePayload.junta_directiva_id = junta_directiva_id || null;
@@ -218,10 +223,13 @@ export async function PATCH(req: Request) {
       return NextResponse.json({ error: 'No se encontró el registro para actualizar.' }, { status: 404 });
     }
 
+    const updatedMeta = parseVoterMetadata(rawUpdated.correo);
     const updatedVoter = {
       ...rawUpdated,
       nombre_completo: formatTitleCase(rawUpdated.nombre_completo),
-      profesion: formattedProf,
+      profesion: updatedMeta.profesion,
+      fecha_nacimiento: updatedMeta.fecha_nacimiento,
+      correo: updatedMeta.correo,
       barrio_nombre: barrio_nombre || rawUpdated.barrio_nombre,
       vereda_nombre: vereda_nombre || rawUpdated.vereda_nombre,
     };

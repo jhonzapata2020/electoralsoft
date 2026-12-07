@@ -51,6 +51,7 @@ export default function LeaderDashboard({ currentUser, voters, onLogout, onVoter
   const [telefono, setTelefono] = useState('');
   const [estudio, setEstudio] = useState<NivelEstudio>('bachiller');
   const [profesion, setProfesion] = useState('');
+  const [fechaNacimiento, setFechaNacimiento] = useState('');
   const [correo, setCorreo] = useState('');
 
   // Territorio (Habilita todos los barrios urbanos de Turbo y todos los corregimientos/veredas)
@@ -157,6 +158,7 @@ export default function LeaderDashboard({ currentUser, voters, onLogout, onVoter
       telefono: telefono.trim(),
       estudio_realizado: estudio,
       profesion: profesion.trim() ? formatTitleCase(profesion) : null,
+      fecha_nacimiento: fechaNacimiento || null,
       correo: correo.trim() || null,
       zona: territorySel.zona,
       junta_directiva_id: isSelUrbano
@@ -180,6 +182,7 @@ export default function LeaderDashboard({ currentUser, voters, onLogout, onVoter
       setDocumento('');
       setTelefono('');
       setProfesion('');
+      setFechaNacimiento('');
       setCorreo('');
       setDocExists(null);
 
@@ -416,6 +419,19 @@ export default function LeaderDashboard({ currentUser, voters, onLogout, onVoter
                 value={territorySel}
                 onChange={setTerritorySel}
               />
+
+              {/* Fecha de Nacimiento (Cumpleaños - Opcional) */}
+              <div>
+                <label className="block text-xs font-bold uppercase tracking-wider text-slate-700 mb-1">
+                  Fecha de Nacimiento <span className="text-[10px] font-semibold text-slate-400 normal-case">(Para felicitación de cumpleaños)</span>
+                </label>
+                <input
+                  type="date"
+                  value={fechaNacimiento}
+                  onChange={(e) => setFechaNacimiento(e.target.value)}
+                  className="w-full bg-slate-50 border border-slate-200 rounded-2xl px-4 py-3 text-slate-900 text-sm font-semibold focus:bg-white focus:border-[#0080FF] focus:outline-none"
+                />
+              </div>
 
               {/* Campos Extra solo si eligen Registro Completo */}
               {tipoFormulario === 'detallado' && (
