@@ -22,6 +22,7 @@ import {
   Briefcase
 } from 'lucide-react';
 import MobileDrawer from './MobileDrawer';
+import TerritorySearchSelect, { TerritorySelection } from './TerritorySearchSelect';
 import { getCachedTerritory, registerVoter, getLocalVoters } from '../lib/offline-sync';
 import { supabase } from '../lib/supabase';
 import { useNetworkStatus } from '../hooks/useNetworkStatus';
@@ -50,12 +51,25 @@ export default function LeaderDashboard({ currentUser, voters, onLogout, onVoter
   const [profesion, setProfesion] = useState('');
   const [correo, setCorreo] = useState('');
 
-  // Territorio
-  const isUrbano = currentUser.zona === 'urbano';
-  const [juntaId, setJuntaId] = useState<number>(currentUser.junta_directiva_id || 1);
-  const [barrioId, setBarrioId] = useState<number | ''>(currentUser.barrio_id || '');
-  const [corregimientoId, setCorregimientoId] = useState<number>(currentUser.corregimiento_id || 1);
-  const [veredaId, setVeredaId] = useState<number | ''>(currentUser.vereda_id || '');
+  // Territorio (Habilita todos los barrios urbanos de Turbo y todos los corregimientos/veredas)
+  const territory = getCachedTerritory();
+  const defaultBarrio =
+    territory.barrios.find((b) => Number(b.id) === Number(currentUser.barrio_id)) ||
+    territory.barrios.find((b) => Number(b.junta_directiva_id) === Number(currentUser.junta_directiva_id || 1)) ||
+    territory.barrios[0];
+  const defaultVereda =
+    territory.veredas.find((v) => Number(v.id) === Number(currentUser.vereda_id)) ||
+    territory.veredas[0];
+
+  const [territorySel, setTerritorySel] = useState<TerritorySelection>({
+    zona: currentUser.zona || 'urbano',
+    barrioId: currentUser.barrio_id || defaultBarrio?.id || '',
+    barrioNombre: defaultBarrio?.nombre,
+    juntaDirectivaId: currentUser.junta_directiva_id || defaultBarrio?.junta_directiva_id || 1,
+    corregimientoId: currentUser.corregimiento_id || defaultVereda?.corregimiento_id || 1,
+    veredaId: currentUser.vereda_id || defaultVereda?.id || '',
+    veredaNombre: defaultVereda?.nombre,
+  });
 
   // Validaciones
   const [checkingDoc, setCheckingDoc] = useState(false);
@@ -66,26 +80,7 @@ export default function LeaderDashboard({ currentUser, voters, onLogout, onVoter
 
   // Búsqueda en Lista
   const [searchTerm, setSearchTerm] = useState('');
-
-  const territory = getCachedTerritory();
-  const availableBarrios = territory.barrios.filter((b) => Number(b.junta_directiva_id) === Number(juntaId));
-  const displayBarrios = availableBarrios.length > 0 ? availableBarrios : territory.barrios;
-  const availableVeredas = territory.veredas.filter((v) => Number(v.corregimiento_id) === Number(corregimientoId));
-  const displayVeredas = availableVeredas.length > 0 ? availableVeredas : territory.veredas;
   const { isOnline, pendingCount, syncNow } = useNetworkStatus();
-
-  // Inicializar Barrio / Vereda
-  useEffect(() => {
-    if (isUrbano && availableBarrios.length > 0 && !barrioId) {
-      setBarrioId(availableBarrios[0].id);
-    }
-  }, [availableBarrios, isUrbano, barrioId]);
-
-  useEffect(() => {
-    if (!isUrbano && availableVeredas.length > 0 && !veredaId) {
-      setVeredaId(availableVeredas[0].id);
-    }
-  }, [availableVeredas, isUrbano, veredaId]);
 
   // Validación de Cédula en tiempo real
   useEffect(() => {
@@ -143,8 +138,9 @@ export default function LeaderDashboard({ currentUser, voters, onLogout, onVoter
     }
 
     setIsSubmitting(true);
-    const selectedBarrio = availableBarrios.find((b) => b.id === Number(barrioId));
-    const selectedVereda = availableVeredas.find((v) => v.id === Number(veredaId));
+    const isSelUrbano = territorySel.zona === 'urbano';
+    const selectedBarrio = territory.barrios.find((b) => Number(b.id) === Number(territorySel.barrioId));
+    const selectedVereda = territory.veredas.find((v) => Number(v.id) === Number(territorySel.veredaId));
 
     const formattedNombre = formatTitleCase(nombre);
     const result = await registerVoter({
@@ -154,13 +150,15 @@ export default function LeaderDashboard({ currentUser, voters, onLogout, onVoter
       estudio_realizado: estudio,
       profesion: profesion.trim() ? formatTitleCase(profesion) : null,
       correo: correo.trim() || null,
-      zona: currentUser.zona,
-      junta_directiva_id: isUrbano ? Number(juntaId) : null,
-      barrio_id: isUrbano ? Number(barrioId) || null : null,
-      vereda_id: !isUrbano ? Number(veredaId) || null : null,
+      zona: territorySel.zona,
+      junta_directiva_id: isSelUrbano
+        ? selectedBarrio?.junta_directiva_id || currentUser.junta_directiva_id || null
+        : null,
+      barrio_id: isSelUrbano ? Number(territorySel.barrioId) || null : null,
+      vereda_id: !isSelUrbano ? Number(territorySel.veredaId) || null : null,
       registrado_por: currentUser.id,
-      barrio_nombre: selectedBarrio?.nombre,
-      vereda_nombre: selectedVereda?.nombre,
+      barrio_nombre: isSelUrbano ? selectedBarrio?.nombre : undefined,
+      vereda_nombre: !isSelUrbano ? selectedVereda?.nombre : undefined,
       registrador_nombre: currentUser.nombre_completo,
     });
 
@@ -402,53 +400,14 @@ export default function LeaderDashboard({ currentUser, voters, onLogout, onVoter
                 />
               </div>
 
-              {/* Territorio: Barrio o Vereda */}
-              {isUrbano ? (
-                <div>
-                  <label className="block text-xs font-bold uppercase tracking-wider text-slate-700 mb-1">
-                    Barrio *
-                  </label>
-                  <select
-                    required
-                    value={barrioId}
-                    onChange={(e) => setBarrioId(Number(e.target.value))}
-                    className="w-full bg-slate-50 border border-slate-200 rounded-2xl px-4 py-3.5 text-slate-900 text-sm font-semibold focus:bg-white focus:border-[#0080FF]"
-                  >
-                    {displayBarrios.map((b) => (
-                      <option key={b.id} value={b.id}>
-                        {b.nombre}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-              ) : (
-                <div className="grid grid-cols-2 gap-2">
-                  <div>
-                    <label className="block text-xs font-bold uppercase text-slate-700 mb-1">Corregimiento</label>
-                    <select
-                      value={corregimientoId}
-                      onChange={(e) => setCorregimientoId(Number(e.target.value))}
-                      className="w-full bg-slate-50 border border-slate-200 rounded-2xl px-3 py-3 text-slate-900 text-xs font-semibold"
-                    >
-                      {territory.corregimientos.map((c) => (
-                        <option key={c.id} value={c.id}>{c.nombre}</option>
-                      ))}
-                    </select>
-                  </div>
-                  <div>
-                    <label className="block text-xs font-bold uppercase text-slate-700 mb-1">Vereda</label>
-                    <select
-                      value={veredaId}
-                      onChange={(e) => setVeredaId(Number(e.target.value))}
-                      className="w-full bg-slate-50 border border-slate-200 rounded-2xl px-3 py-3 text-slate-900 text-xs font-semibold"
-                    >
-                      {displayVeredas.map((v) => (
-                        <option key={v.id} value={v.id}>{v.nombre}</option>
-                      ))}
-                    </select>
-                  </div>
-                </div>
-              )}
+              {/* Territorio: Todos los Barrios de Turbo y Corregimientos con Buscador */}
+              <TerritorySearchSelect
+                barrios={territory.barrios}
+                corregimientos={territory.corregimientos}
+                veredas={territory.veredas}
+                value={territorySel}
+                onChange={setTerritorySel}
+              />
 
               {/* Campos Extra solo si eligen Registro Completo */}
               {tipoFormulario === 'detallado' && (
