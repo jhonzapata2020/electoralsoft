@@ -48,6 +48,7 @@ import VoterRegistrationModal from './VoterRegistrationModal';
 import ReportPdfModal from './ReportPdfModal';
 import ContactInspectorDrawer from './ContactInspectorDrawer';
 import EditVoterModal from './EditVoterModal';
+import TerritoryDrilldownModal, { DrilldownTarget } from './TerritoryDrilldownModal';
 import { formatTitleCase } from '../lib/formatters';
 
 interface Props {
@@ -63,6 +64,7 @@ export default function WarRoomDashboard({ currentUser, allVoters, onLogout, onV
   const [loading, setLoading] = useState(false);
   const [searchTerm, setSearchTerm] = useState('');
   const [roleFilter, setRoleFilter] = useState<string>('todos');
+  const [drilldownTarget, setDrilldownTarget] = useState<DrilldownTarget | null>(null);
   const [estudioFilter, setEstudioFilter] = useState<string>('todos');
 
   // Datos en vivo sincronizados con la base de datos
@@ -435,18 +437,36 @@ ${typeof window !== 'undefined' ? window.location.origin : 'https://electoralsof
   };
 
   const exportToExcel = () => {
-    const exportData = liveVoters.map((v, idx) => ({
-      '#': idx + 1,
-      'Cédula': v.documento,
-      'Nombre Completo': formatTitleCase(v.nombre_completo),
-      'Teléfono': v.telefono,
-      'Nivel Estudio': v.estudio_realizado,
-      'Profesión / Oficio': v.profesion ? formatTitleCase(v.profesion) : 'N/A',
-      'Zona': v.zona,
-      'Barrio / Vereda': v.barrio_nombre || v.vereda_nombre || (v.barrio_id ? `Barrio ${v.barrio_id}` : 'N/A'),
-      'Junta Directiva': v.junta_directiva_id ? `Junta #${v.junta_directiva_id}` : 'Rural',
-      'Fecha Registro': v.created_at ? new Date(v.created_at).toLocaleString('es-CO') : 'N/A',
-    }));
+    const usersMap = new Map(systemUsers.map((u) => [u.id, u]));
+    const barriosMap = new Map(territory.barrios.map((b: any) => [Number(b.id), b.nombre]));
+    const veredasMap = new Map(territory.veredas.map((ver: any) => [Number(ver.id), ver.nombre]));
+
+    const exportData = liveVoters.map((v, idx) => {
+      const regUser = v.registrado_por ? usersMap.get(v.registrado_por) : undefined;
+      const barrioReal =
+        v.barrio_nombre ||
+        v.vereda_nombre ||
+        (v.barrio_id ? barriosMap.get(Number(v.barrio_id)) || `Barrio ${v.barrio_id}` : '') ||
+        (v.vereda_id ? veredasMap.get(Number(v.vereda_id)) || `Vereda ${v.vereda_id}` : '') ||
+        'N/A';
+
+      return {
+        '#': idx + 1,
+        'Cédula': v.documento,
+        'Nombre Completo': formatTitleCase(v.nombre_completo),
+        'Teléfono': v.telefono,
+        'Nivel Estudio': v.estudio_realizado,
+        'Profesión / Oficio': v.profesion ? formatTitleCase(v.profesion) : 'N/A',
+        'Zona': v.zona,
+        'Barrio / Vereda': barrioReal,
+        'Junta Directiva': v.junta_directiva_id ? `Junta #${v.junta_directiva_id}` : 'Rural',
+        'Registrado Por': regUser
+          ? formatTitleCase(regUser.nombre_completo)
+          : v.registrador_nombre || 'N/A',
+        'Rol Registrador': regUser ? regUser.rol.replace(/_/g, ' ') : 'N/A',
+        'Fecha Registro': v.created_at ? new Date(v.created_at).toLocaleString('es-CO') : 'N/A',
+      };
+    });
 
     const worksheet = XLSX.utils.json_to_sheet(exportData);
     const workbook = XLSX.utils.book_new();
@@ -890,13 +910,24 @@ ${typeof window !== 'undefined' ? window.location.origin : 'https://electoralsof
                       const isWarning = chartFilter === 'reforzar' && (item.votos || 0) === 0;
 
                       return (
-                        <div
+                        <button
+                          type="button"
                           key={item.id || idx}
-                          className="flex flex-col items-center h-full justify-end group relative flex-1 min-w-[28px] max-w-[48px] mx-auto"
+                          onClick={() => {
+                            if (item.tipo === 'junta') {
+                              setDrilldownTarget({ kind: 'junta', id: item.id, title: item.nombreCompleto || `Junta Directiva ${item.id}` });
+                            } else if (item.tipo === 'equipo') {
+                              setDrilldownTarget({ kind: 'equipo', id: item.id, title: item.nombreCompleto || `Equipo Operativo ${item.id}` });
+                            } else {
+                              setDrilldownTarget({ kind: 'barrio', id: item.id, title: `Barrio ${item.nombre}` });
+                            }
+                          }}
+                          title="Toca para ver líderes y votantes de este sector"
+                          className="flex flex-col items-center h-full justify-end group relative flex-1 min-w-[28px] max-w-[48px] mx-auto cursor-pointer hover:bg-blue-50/70 rounded-lg px-0.5 transition focus:outline-none"
                         >
                           {/* Número sobre la barra */}
                           <div className="mb-1 transition text-center">
-                            <span className="text-[10px] sm:text-[11px] font-black text-slate-800 font-mono block">
+                            <span className="text-[10px] sm:text-[11px] font-black text-slate-800 group-hover:text-[#001E72] font-mono block">
                               {item.votos || 0}
                             </span>
                             <span className="text-[8px] font-semibold text-slate-400 block -mt-0.5">
@@ -906,7 +937,7 @@ ${typeof window !== 'undefined' ? window.location.origin : 'https://electoralsof
 
                           {/* La Barra Pulida y Fina con Paleta Oficial (Verde éxito, Amarillo alerta, Azul Somos) */}
                           <div
-                            className={`w-4 sm:w-6 rounded-t-md transition-all duration-300 shadow-2xs ${
+                            className={`w-4 sm:w-6 rounded-t-md transition-all duration-300 shadow-2xs group-hover:scale-x-110 ${
                               isWarning
                                 ? 'bg-[#F4BD21]'
                                 : isHigh
@@ -919,7 +950,7 @@ ${typeof window !== 'undefined' ? window.location.origin : 'https://electoralsof
                           {/* Etiqueta del Eje X limpia sin montarse */}
                           <div className="mt-2 text-center w-full px-0.5">
                             <span 
-                              className="text-[9px] sm:text-[10px] font-black text-slate-700 block truncate"
+                              className="text-[9px] sm:text-[10px] font-black text-slate-700 group-hover:text-[#0080FF] block truncate"
                               title={item.nombreCompleto || item.nombre}
                             >
                               {item.nombre}
@@ -940,7 +971,7 @@ ${typeof window !== 'undefined' ? window.location.origin : 'https://electoralsof
                               </span>
                             )}
                           </div>
-                        </div>
+                        </button>
                       );
                     })}
                   </div>
@@ -950,7 +981,7 @@ ${typeof window !== 'undefined' ? window.location.origin : 'https://electoralsof
               {/* Leyenda al pie con Paleta Oficial organizada y responsive */}
               <div className="flex flex-wrap items-center justify-between gap-2 text-[10px] sm:text-[11px] text-slate-500 pt-2 border-t border-slate-100">
                 <span className="font-semibold text-slate-700">
-                  Total: {chartItems.length} {chartFilter === 'juntas' ? 'Juntas Directivas' : chartFilter === 'equipos' ? 'Equipos Operativos' : 'Sectores'}
+                  Total: {chartItems.length} {chartFilter === 'juntas' ? 'Juntas Directivas' : chartFilter === 'equipos' ? 'Equipos Operativos' : 'Sectores'} • <span className="text-[#0080FF] font-bold">Toca cualquier barra para ver líderes y votantes</span>
                 </span>
                 <div className="flex items-center gap-3">
                   <span className="inline-flex items-center gap-1 font-medium">
@@ -984,7 +1015,12 @@ ${typeof window !== 'undefined' ? window.location.origin : 'https://electoralsof
 
                 <div className="space-y-2">
                   {topBarrios.slice(0, 4).map((b: any, index: number) => (
-                    <div key={b.id} className="flex items-center justify-between py-1.5 px-2 rounded-lg hover:bg-slate-50 transition border border-transparent hover:border-slate-100">
+                    <button
+                      type="button"
+                      key={b.id}
+                      onClick={() => setDrilldownTarget({ kind: 'barrio', id: b.id, title: `Barrio ${b.nombre}`, juntaId: b.junta_directiva_id })}
+                      className="w-full text-left flex items-center justify-between py-1.5 px-2 rounded-lg hover:bg-blue-50/70 transition border border-transparent hover:border-blue-200 cursor-pointer"
+                    >
                       <div className="flex items-center gap-2.5 min-w-0">
                         {/* Mini cuadro con Verde #3FBC24 */}
                         <div className="w-7 h-7 rounded bg-[#3FBC24]/10 border border-[#3FBC24]/30 flex items-center justify-center font-bold text-xs text-[#2f961a] shrink-0">
@@ -1000,14 +1036,68 @@ ${typeof window !== 'undefined' ? window.location.origin : 'https://electoralsof
                         </div>
                       </div>
                       <span className="text-xs font-bold text-[#001E72] font-mono shrink-0">
-                        {b.votos} Votos
+                        {b.votos} Votos →
                       </span>
-                    </div>
+                    </button>
                   ))}
                 </div>
               </div>
 
-              {/* Caja 2: Barrios por Reforzar (Amarillo #F4BD21 y Azul Oscuro #001E72) */}
+              {/* Caja 2: Rendimiento por Líder / Coordinador (Clicable para ver sus votantes) */}
+              <div className="bg-white border border-slate-200 rounded-xl p-4 shadow-sm space-y-3">
+                <div className="flex items-center justify-between border-b border-slate-100 pb-2">
+                  <span className="text-xs font-bold text-slate-800">
+                    Líderes y Coordinadores
+                  </span>
+                  <span className="text-[10px] font-bold text-[#001E72] bg-blue-50 px-2 py-0.5 rounded border border-blue-200">
+                    Ver Votantes
+                  </span>
+                </div>
+
+                <div className="space-y-1.5 max-h-52 overflow-y-auto pr-1">
+                  {[...systemUsers]
+                    .map((u) => ({
+                      ...u,
+                      votosCount: liveVoters.filter((v) => v.registrado_por === u.id).length,
+                    }))
+                    .sort((a, b) => b.votosCount - a.votosCount)
+                    .slice(0, 8)
+                    .map((u) => (
+                      <button
+                        type="button"
+                        key={u.id}
+                        onClick={() =>
+                          setDrilldownTarget({
+                            kind: 'lider',
+                            userId: u.id,
+                            title: formatTitleCase(u.nombre_completo),
+                          })
+                        }
+                        className="w-full text-left flex items-center justify-between py-1.5 px-2 rounded-lg hover:bg-blue-50/70 transition text-xs cursor-pointer"
+                      >
+                        <div className="min-w-0 pr-2">
+                          <span className="font-bold text-slate-800 block truncate">
+                            {formatTitleCase(u.nombre_completo)}
+                          </span>
+                          <span className="text-[10px] text-slate-400 capitalize block truncate">
+                            {u.rol.replace(/_/g, ' ')} {u.junta_directiva_id ? `• JD ${u.junta_directiva_id}` : ''}
+                          </span>
+                        </div>
+                        <span
+                          className={`text-[10px] font-black px-2 py-0.5 rounded shrink-0 ${
+                            u.votosCount > 0
+                              ? 'bg-emerald-50 text-[#166534] border border-emerald-200'
+                              : 'bg-slate-100 text-slate-500'
+                          }`}
+                        >
+                          {u.votosCount} vot. →
+                        </span>
+                      </button>
+                    ))}
+                </div>
+              </div>
+
+              {/* Caja 3: Barrios por Reforzar (Amarillo #F4BD21 y Azul Oscuro #001E72) */}
               <div className="bg-white border border-slate-200 rounded-xl p-4 shadow-sm space-y-3">
                 <div className="flex items-center justify-between border-b border-slate-100 pb-2">
                   <span className="text-xs font-bold text-slate-800">
@@ -1020,7 +1110,12 @@ ${typeof window !== 'undefined' ? window.location.origin : 'https://electoralsof
 
                 <div className="space-y-1.5">
                   {barriosPorReforzar.slice(0, 4).map((b: any) => (
-                    <div key={b.id} className="flex items-center justify-between py-1 px-2 rounded-lg text-xs">
+                    <button
+                      type="button"
+                      key={b.id}
+                      onClick={() => setDrilldownTarget({ kind: 'barrio', id: b.id, title: `Barrio ${b.nombre}`, juntaId: b.junta_directiva_id })}
+                      className="w-full text-left flex items-center justify-between py-1 px-2 rounded-lg text-xs hover:bg-amber-50/60 transition cursor-pointer"
+                    >
                       <span className="text-slate-600 truncate max-w-[160px] font-medium">
                         {b.nombre}
                       </span>
@@ -1031,7 +1126,7 @@ ${typeof window !== 'undefined' ? window.location.origin : 'https://electoralsof
                       }`}>
                         {b.votos} Votos
                       </span>
-                    </div>
+                    </button>
                   ))}
                 </div>
               </div>
@@ -1904,8 +1999,23 @@ ${typeof window !== 'undefined' ? window.location.origin : 'https://electoralsof
         isOpen={pdfModalOpen}
         onClose={() => setPdfModalOpen(false)}
         voters={liveVoters}
+        systemUsers={systemUsers}
         currentUser={currentUser}
         onExportExcel={exportToExcel}
+      />
+
+      {/* Modal Desglose Interactivo al hacer clic en Junta, Equipo, Barrio o Líder */}
+      <TerritoryDrilldownModal
+        target={drilldownTarget}
+        onClose={() => setDrilldownTarget(null)}
+        voters={liveVoters}
+        systemUsers={systemUsers}
+        barrios={territory.barrios}
+        onSelectVoter={(voter) => {
+          setDrilldownTarget(null);
+          setSelectedVoter(voter);
+          setInspectorOpen(true);
+        }}
       />
 
       {/* Inspector Lateral de Simpatizante (Estilo Aristotle Contacts Inspector con Edición) */}

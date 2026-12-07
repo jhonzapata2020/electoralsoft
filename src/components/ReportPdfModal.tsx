@@ -10,6 +10,7 @@ interface Props {
   isOpen: boolean;
   onClose: () => void;
   voters: Votante[];
+  systemUsers?: UsuarioSistema[];
   currentUser: UsuarioSistema;
   onExportExcel: () => void;
 }
@@ -18,6 +19,7 @@ export default function ReportPdfModal({
   isOpen,
   onClose,
   voters,
+  systemUsers = [],
   currentUser,
   onExportExcel,
 }: Props) {
@@ -53,6 +55,70 @@ export default function ReportPdfModal({
   const juntasCubiertas = new Set(
     voters.filter((v) => v.junta_directiva_id).map((v) => v.junta_directiva_id)
   ).size;
+
+  // Mapas para resolver nombres reales de barrio/vereda y quién registró cada votante
+  const usersById = new Map<string, UsuarioSistema>();
+  for (const u of systemUsers) usersById.set(u.id, u);
+
+  const barriosById = new Map<number, string>();
+  for (const b of territory.barrios) barriosById.set(Number(b.id), b.nombre);
+
+  const veredasById = new Map<number, string>();
+  for (const ver of territory.veredas) veredasById.set(Number(ver.id), ver.nombre);
+
+  const resolveTerritoryName = (v: Votante): string => {
+    if (v.barrio_nombre) return v.barrio_nombre;
+    if (v.vereda_nombre) return v.vereda_nombre;
+    if (v.barrio_id && barriosById.has(Number(v.barrio_id))) {
+      return barriosById.get(Number(v.barrio_id))!;
+    }
+    if (v.vereda_id && veredasById.has(Number(v.vereda_id))) {
+      return veredasById.get(Number(v.vereda_id))!;
+    }
+    if (v.barrio_id) return `Barrio ${v.barrio_id}`;
+    return 'Turbo';
+  };
+
+  const resolveRegistrarInfo = (v: Votante): { nombre: string; rol: string } => {
+    if (v.registrado_por && usersById.has(v.registrado_por)) {
+      const u = usersById.get(v.registrado_por)!;
+      return {
+        nombre: formatTitleCase(u.nombre_completo),
+        rol: u.rol.replace(/_/g, ' '),
+      };
+    }
+    if (v.registrador_nombre) {
+      return { nombre: formatTitleCase(v.registrador_nombre), rol: 'Líder' };
+    }
+    return { nombre: 'Sin asignar', rol: '—' };
+  };
+
+  // Resumen de productividad por Líder / Coordinador (quién metió cuántos)
+  const registrarSummaryMap = new Map<
+    string,
+    { id: string; nombre: string; rol: string; junta: string; count: number }
+  >();
+  for (const v of voters) {
+    const u = v.registrado_por ? usersById.get(v.registrado_por) : undefined;
+    const key = v.registrado_por || v.registrador_nombre || 'sin_asignar';
+    const existing = registrarSummaryMap.get(key);
+    if (existing) {
+      existing.count += 1;
+    } else {
+      registrarSummaryMap.set(key, {
+        id: key,
+        nombre: u
+          ? formatTitleCase(u.nombre_completo)
+          : v.registrador_nombre
+          ? formatTitleCase(v.registrador_nombre)
+          : 'Sin asignar',
+        rol: u ? u.rol.replace(/_/g, ' ') : 'Líder',
+        junta: u?.junta_directiva_id ? `JD ${u.junta_directiva_id}` : u?.zona === 'rural' ? 'Rural' : 'General',
+        count: 1,
+      });
+    }
+  }
+  const registrarSummary = Array.from(registrarSummaryMap.values()).sort((a, b) => b.count - a.count);
 
   const handlePrint = () => {
     window.print();
@@ -171,6 +237,44 @@ export default function ReportPdfModal({
               </div>
             </div>
 
+            {/* Productividad por Líder / Coordinador */}
+            {registrarSummary.length > 0 && (
+              <div className="mb-6">
+                <div className="flex items-center justify-between mb-2.5 border-b border-slate-200 pb-2">
+                  <h2 className="text-sm font-black text-slate-900 uppercase tracking-wider flex items-center gap-2">
+                    <Award className="w-4 h-4 text-[#3FBC24]" /> Resumen por Líder / Coordinador ({registrarSummary.length})
+                  </h2>
+                  <span className="text-xs text-slate-500 font-semibold">Votantes registrados por cada responsable</span>
+                </div>
+                <div className="overflow-x-auto">
+                  <table className="w-full text-left border-collapse text-xs">
+                    <thead>
+                      <tr className="bg-slate-800 text-white font-bold uppercase text-[10px] tracking-wider">
+                        <th className="p-2 border border-slate-300 w-8 text-center">#</th>
+                        <th className="p-2 border border-slate-300">Responsable (Líder / Coordinador)</th>
+                        <th className="p-2 border border-slate-300">Rol</th>
+                        <th className="p-2 border border-slate-300">Sector / Junta</th>
+                        <th className="p-2 border border-slate-300 text-right">Personas Registradas</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-200">
+                      {registrarSummary.map((item, i) => (
+                        <tr key={item.id} className={i % 2 === 0 ? 'bg-white' : 'bg-slate-50'}>
+                          <td className="p-2 border border-slate-200 text-center font-bold text-slate-400">{i + 1}</td>
+                          <td className="p-2 border border-slate-200 font-bold text-slate-900">{item.nombre}</td>
+                          <td className="p-2 border border-slate-200 capitalize text-slate-700">{item.rol}</td>
+                          <td className="p-2 border border-slate-200 text-slate-600">{item.junta}</td>
+                          <td className="p-2 border border-slate-200 text-right font-black text-[#001E72]">
+                            {item.count} {item.count === 1 ? 'votante' : 'votantes'}
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+            )}
+
             {/* Listado de Simpatizantes y Registro de Hojas de Vida */}
             <div className="mb-6">
               <div className="flex items-center justify-between mb-3 border-b border-slate-200 pb-2">
@@ -196,43 +300,51 @@ export default function ReportPdfModal({
                         <th className="p-2 border border-slate-300">Barrio / Vereda</th>
                         <th className="p-2 border border-slate-300">Nivel de Estudio</th>
                         <th className="p-2 border border-slate-300">Profesión u Oficio</th>
+                        <th className="p-2 border border-slate-300">Registrado Por</th>
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-slate-200">
-                      {voters.map((v, idx) => (
-                        <tr
-                          key={v.id || idx}
-                          className={idx % 2 === 0 ? 'bg-white' : 'bg-slate-50'}
-                        >
-                          <td className="p-2 border border-slate-200 text-center font-bold text-slate-400">
-                            {idx + 1}
-                          </td>
-                          <td className="p-2 border border-slate-200 font-bold text-slate-900">
-                            {formatTitleCase(v.nombre_completo)}
-                          </td>
-                          <td className="p-2 border border-slate-200 font-mono text-slate-700">
-                            {v.documento}
-                          </td>
-                          <td className="p-2 border border-slate-200 font-mono text-slate-700">
-                            {v.telefono}
-                          </td>
-                          <td className="p-2 border border-slate-200 text-slate-700">
-                            {v.barrio_nombre || v.vereda_nombre || (v.barrio_id ? `Barrio ${v.barrio_id}` : 'Turbo')}
-                          </td>
-                          <td className="p-2 border border-slate-200 capitalize text-slate-700">
-                            {v.estudio_realizado || 'Bachiller'}
-                          </td>
-                          <td className="p-2 border border-slate-200 font-semibold text-[#001E72]">
-                            {v.profesion ? (
-                              <span className="inline-block px-1.5 py-0.5 bg-blue-50 text-[#0080FF] rounded font-bold">
-                                {formatTitleCase(v.profesion)}
-                              </span>
-                            ) : (
-                              <span className="text-slate-400 font-normal italic">—</span>
-                            )}
-                          </td>
-                        </tr>
-                      ))}
+                      {voters.map((v, idx) => {
+                        const registrar = resolveRegistrarInfo(v);
+                        return (
+                          <tr
+                            key={v.id || idx}
+                            className={idx % 2 === 0 ? 'bg-white' : 'bg-slate-50'}
+                          >
+                            <td className="p-2 border border-slate-200 text-center font-bold text-slate-400">
+                              {idx + 1}
+                            </td>
+                            <td className="p-2 border border-slate-200 font-bold text-slate-900">
+                              {formatTitleCase(v.nombre_completo)}
+                            </td>
+                            <td className="p-2 border border-slate-200 font-mono text-slate-700">
+                              {v.documento}
+                            </td>
+                            <td className="p-2 border border-slate-200 font-mono text-slate-700">
+                              {v.telefono}
+                            </td>
+                            <td className="p-2 border border-slate-200 text-slate-700">
+                              {resolveTerritoryName(v)}
+                            </td>
+                            <td className="p-2 border border-slate-200 capitalize text-slate-700">
+                              {v.estudio_realizado || 'Bachiller'}
+                            </td>
+                            <td className="p-2 border border-slate-200 font-semibold text-[#001E72]">
+                              {v.profesion ? (
+                                <span className="inline-block px-1.5 py-0.5 bg-blue-50 text-[#0080FF] rounded font-bold">
+                                  {formatTitleCase(v.profesion)}
+                                </span>
+                              ) : (
+                                <span className="text-slate-400 font-normal italic">—</span>
+                              )}
+                            </td>
+                            <td className="p-2 border border-slate-200 text-slate-800">
+                              <span className="font-bold block leading-tight">{registrar.nombre}</span>
+                              <span className="text-[10px] text-slate-500 capitalize">{registrar.rol}</span>
+                            </td>
+                          </tr>
+                        );
+                      })}
                     </tbody>
                   </table>
                 </div>
