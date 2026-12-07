@@ -49,6 +49,7 @@ import ReportPdfModal from './ReportPdfModal';
 import ContactInspectorDrawer from './ContactInspectorDrawer';
 import EditVoterModal from './EditVoterModal';
 import TerritoryDrilldownModal, { DrilldownTarget } from './TerritoryDrilldownModal';
+import InlineTerritoryBreakdown from './InlineTerritoryBreakdown';
 import { formatTitleCase } from '../lib/formatters';
 
 interface Props {
@@ -795,9 +796,10 @@ ${typeof window !== 'undefined' ? window.location.origin : 'https://electoralsof
           <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-start">
             
             {/* ================================================================= */}
-            {/* COLUMNA CENTRAL (8/12): GRÁFICA ELEGANTE CON LÍNEAS FINAS        */}
+            {/* COLUMNA CENTRAL (8/12): GRÁFICA + DESGLOSE DIRECTO ABAJO          */}
             {/* ================================================================= */}
-            <div className="lg:col-span-8 min-w-0 max-w-full bg-white border border-slate-200/90 rounded-2xl sm:rounded-3xl p-3.5 sm:p-5 shadow-sm space-y-3.5 overflow-hidden">
+            <div className="lg:col-span-8 min-w-0 max-w-full space-y-4">
+              <div className="bg-white border border-slate-200/90 rounded-2xl sm:rounded-3xl p-3.5 sm:p-5 shadow-sm space-y-3.5 overflow-hidden">
               
               {/* Header del Gráfico con Título y Filtros Compactos */}
               <div className="flex flex-col sm:flex-row sm:items-center justify-between pb-3 border-b border-slate-100 gap-2">
@@ -995,6 +997,20 @@ ${typeof window !== 'undefined' ? window.location.origin : 'https://electoralsof
                   </span>
                 </div>
               </div>
+              </div>
+
+              {/* DESGLOSE DIRECTO DEBAJO DEL GRÁFICO: JUNTAS / EQUIPOS / TODOS LOS 40 BARRIOS */}
+              <InlineTerritoryBreakdown
+                chartFilter={chartFilter}
+                juntas={territory.juntas}
+                barrios={territory.barrios}
+                voters={liveVoters}
+                systemUsers={systemUsers}
+                onSelectVoter={(voter) => {
+                  setSelectedVoter(voter);
+                  setInspectorOpen(true);
+                }}
+              />
             </div>
 
             {/* ================================================================= */}
