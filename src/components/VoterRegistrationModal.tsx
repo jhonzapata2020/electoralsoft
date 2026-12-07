@@ -83,7 +83,7 @@ export default function VoterRegistrationModal({ currentUser, isOpen, onClose, o
   // Validación de duplicidad en tiempo real
   useEffect(() => {
     const docClean = documento.trim();
-    if (docClean.length < 5) {
+    if (docClean.length < 4) {
       setDocExists(null);
       setDocErrorMsg('');
       return;

@@ -88,7 +88,7 @@ export default function LeaderDashboard({ currentUser, voters, onLogout, onVoter
   // Validación de Cédula en tiempo real
   useEffect(() => {
     const docClean = documento.trim();
-    if (docClean.length < 5) {
+    if (docClean.length < 4) {
       setDocExists(null);
       setDocErrorMsg('');
       return;
@@ -587,12 +587,12 @@ export default function LeaderDashboard({ currentUser, voters, onLogout, onVoter
                       </div>
 
                       {/* Botones Táctiles de Acción Rápida (Llamar, WhatsApp y Editar) */}
-                      <div className="grid grid-cols-3 gap-2 pt-1 border-t border-slate-100">
+                      <div className="grid grid-cols-3 gap-1.5 sm:gap-2 pt-1.5 border-t border-slate-100">
                         <a
                           href={`tel:${v.telefono}`}
-                          className="py-2.5 px-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-800 font-bold text-xs flex items-center justify-center gap-1 transition active:scale-95"
+                          className="py-2.5 px-1.5 sm:px-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-800 font-bold text-[11px] sm:text-xs flex items-center justify-center gap-1 transition active:scale-95 whitespace-nowrap"
                         >
-                          <Phone className="w-3.5 h-3.5 text-[#0080FF]" />
+                          <Phone className="w-3.5 h-3.5 text-[#0080FF] shrink-0" />
                           <span>Llamar</span>
                         </a>
                         <a
@@ -601,18 +601,18 @@ export default function LeaderDashboard({ currentUser, voters, onLogout, onVoter
                           )}`}
                           target="_blank"
                           rel="noopener noreferrer"
-                          className="py-2.5 px-2 rounded-xl bg-[#3FBC24]/15 hover:bg-[#3FBC24]/25 text-[#2f961a] font-black text-xs flex items-center justify-center gap-1 transition active:scale-95"
+                          className="py-2.5 px-1.5 sm:px-2 rounded-xl bg-[#3FBC24]/15 hover:bg-[#3FBC24]/25 text-[#2f961a] font-black text-[11px] sm:text-xs flex items-center justify-center gap-1 transition active:scale-95 whitespace-nowrap"
                         >
-                          <Send className="w-3.5 h-3.5" />
+                          <Send className="w-3.5 h-3.5 shrink-0" />
                           <span>WhatsApp</span>
                         </a>
                         <button
                           type="button"
                           onClick={() => setEditingVoter(v)}
-                          className="py-2.5 px-2 rounded-xl bg-[#0080FF] hover:bg-[#0070e0] text-white font-black text-xs flex items-center justify-center gap-1 transition active:scale-95 shadow-xs"
+                          className="py-2.5 px-1.5 sm:px-2 rounded-xl bg-[#0080FF] hover:bg-[#0070e0] text-white font-black text-[11px] sm:text-xs flex items-center justify-center gap-1 transition active:scale-95 shadow-xs whitespace-nowrap"
                           title="Editar datos de esta persona (No se puede eliminar)"
                         >
-                          <Pencil className="w-3.5 h-3.5" />
+                          <Pencil className="w-3.5 h-3.5 shrink-0" />
                           <span>Editar</span>
                         </button>
                       </div>
