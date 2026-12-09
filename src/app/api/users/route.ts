@@ -2,7 +2,7 @@ import { NextResponse } from 'next/server';
 import bcrypt from 'bcryptjs';
 import { formatTitleCase } from '@/lib/formatters';
 import { findExistingDocuments } from '@/lib/doc-uniqueness';
-import { sanitizeUser } from '@/lib/auth-session';
+import { sanitizeUser, getServerSession } from '@/lib/auth-session';
 
 const SUPABASE_URL = process.env.NEXT_PUBLIC_SUPABASE_URL || 'https://ikklyhdpdyyewlcwkwjs.supabase.co';
 const SECRET_KEY = process.env.SUPABASE_SERVICE_ROLE_KEY || process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY || '';
@@ -182,6 +182,42 @@ export async function PATCH(req: Request) {
       return NextResponse.json({ error: 'ID de usuario es requerido.' }, { status: 400 });
     }
 
+    const session = getServerSession();
+    const effectiveRol = session?.rol || requester_rol;
+
+    // Verificar usuario destino para proteger al Gerente General (Superadmin)
+    const targetRes = await fetch(
+      `${SUPABASE_URL}/rest/v1/usuarios_sistema?id=eq.${encodeURIComponent(id)}&select=id,rol,documento&limit=1`,
+      {
+        method: 'GET',
+        headers: {
+          apikey: SECRET_KEY,
+          Authorization: `Bearer ${SECRET_KEY}`,
+          'Content-Type': 'application/json',
+        },
+        cache: 'no-store',
+      }
+    );
+
+    if (targetRes.ok) {
+      const targetList = await targetRes.json();
+      const targetUser = Array.isArray(targetList) && targetList.length > 0 ? targetList[0] : null;
+      if (targetUser && targetUser.rol === 'gerente_general') {
+        if (is_active === false) {
+          return NextResponse.json(
+            { error: 'Acceso Denegado: Ningún usuario puede dar de baja al Gerente General.' },
+            { status: 403 }
+          );
+        }
+        if (effectiveRol !== 'gerente_general') {
+          return NextResponse.json(
+            { error: 'Acceso Denegado: La Secretaria General y otros roles no pueden modificar al Gerente General.' },
+            { status: 403 }
+          );
+        }
+      }
+    }
+
     const updatePayload: any = {};
     if (is_active !== undefined) updatePayload.is_active = is_active;
     if (telefono !== undefined) updatePayload.telefono = String(telefono).trim();
@@ -189,7 +225,7 @@ export async function PATCH(req: Request) {
 
     // Cambio de documento / rol / junta / contraseña reservado al Gerente General
     if (documento !== undefined || rol !== undefined || junta_directiva_id !== undefined || password) {
-      if (requester_rol !== 'gerente_general') {
+      if (effectiveRol !== 'gerente_general') {
         return NextResponse.json(
           { error: 'Permiso denegado: Solo el Gerente General puede editar cédula, rol o credenciales.' },
           { status: 403 }

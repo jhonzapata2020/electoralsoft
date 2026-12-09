@@ -434,6 +434,11 @@ export default function WarRoomDashboard({ currentUser, allVoters, onLogout, onV
   };
 
   const toggleUserStatus = async (user: UsuarioSistema) => {
+    if (user.rol === 'gerente_general') {
+      alert('Acción bloqueada: Ningún rol puede dar de baja al Gerente General.');
+      return;
+    }
+
     const newStatus = !user.is_active;
     const confirmMsg = newStatus
       ? `¿Deseas activar a ${user.nombre_completo}?`
@@ -445,7 +450,11 @@ export default function WarRoomDashboard({ currentUser, allVoters, onLogout, onV
       const res = await fetch('/api/users', {
         method: 'PATCH',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ id: user.id, is_active: newStatus }),
+        body: JSON.stringify({
+          id: user.id,
+          is_active: newStatus,
+          requester_rol: currentUser.rol,
+        }),
       });
 
       if (!res.ok) {
@@ -1330,7 +1339,7 @@ ${typeof window !== 'undefined' ? window.location.origin : 'https://electoralsof
                                 >
                                   <Send className="w-3.5 h-3.5" />
                                 </a>
-                                {u.id !== currentUser.id && (
+                                {u.id !== currentUser.id && u.rol !== 'gerente_general' && (
                                   <button
                                     onClick={() => toggleUserStatus(u)}
                                     className={`p-1.5 rounded-lg text-xs font-bold transition ${
