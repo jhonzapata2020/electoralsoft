@@ -1,0 +1,270 @@
+'use client';
+
+import React, { useState, useEffect } from 'react';
+import {
+  X,
+  Save,
+  Loader2,
+  CheckCircle2,
+  AlertCircle,
+  ShieldCheck
+} from 'lucide-react';
+import { UsuarioSistema, Rol, JuntaDirectiva } from '../types';
+import { formatTitleCase } from '../lib/formatters';
+
+interface Props {
+  user: UsuarioSistema | null;
+  isOpen: boolean;
+  onClose: () => void;
+  juntas: JuntaDirectiva[];
+  requesterRol: Rol;
+  onUserUpdated: (updated: UsuarioSistema) => void;
+}
+
+export default function EditSystemUserModal({
+  user,
+  isOpen,
+  onClose,
+  juntas,
+  requesterRol,
+  onUserUpdated,
+}: Props) {
+  const [documento, setDocumento] = useState('');
+  const [nombre, setNombre] = useState('');
+  const [telefono, setTelefono] = useState('');
+  const [rol, setRol] = useState<Rol>('lider_junta_directiva');
+  const [juntaId, setJuntaId] = useState<number>(1);
+  const [newPassword, setNewPassword] = useState('');
+  const [saving, setSaving] = useState(false);
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [successMsg, setSuccessMsg] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (user) {
+      setDocumento(user.documento || '');
+      setNombre(user.nombre_completo || '');
+      setTelefono(user.telefono || '');
+      setRol(user.rol);
+      setJuntaId(user.junta_directiva_id || 1);
+      setNewPassword('');
+      setErrorMsg(null);
+      setSuccessMsg(null);
+    }
+  }, [user, isOpen]);
+
+  if (!isOpen || !user) return null;
+
+  const needsJunta = ['secretaria', 'lider_junta_directiva', 'lider_equipo_operativo', 'lider_barrial'].includes(rol);
+
+  const handleSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!documento.trim() || !nombre.trim() || !telefono.trim()) {
+      setErrorMsg('Documento, nombre completo y teléfono son obligatorios.');
+      return;
+    }
+
+    setSaving(true);
+    setErrorMsg(null);
+
+    try {
+      const res = await fetch('/api/users', {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          id: user.id,
+          documento: documento.trim(),
+          nombre_completo: formatTitleCase(nombre),
+          telefono: telefono.trim(),
+          rol,
+          junta_directiva_id: needsJunta ? Number(juntaId) : null,
+          password: newPassword.trim() || undefined,
+          requester_rol: requesterRol,
+        }),
+      });
+
+      const data = await res.json();
+      setSaving(false);
+
+      if (!res.ok) {
+        setErrorMsg(data.error || 'No se pudo actualizar el usuario.');
+        return;
+      }
+
+      setSuccessMsg('¡Usuario actualizado con éxito!');
+      onUserUpdated({
+        ...user,
+        ...data,
+        nombre_completo: formatTitleCase(data.nombre_completo || nombre),
+      });
+      setTimeout(() => {
+        onClose();
+      }, 900);
+    } catch (err: any) {
+      setSaving(false);
+      setErrorMsg('Error de red al actualizar: ' + (err.message || 'Intenta de nuevo'));
+    }
+  };
+
+  return (
+    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/60 backdrop-blur-xs animate-fade-in">
+      <div className="bg-white w-full max-w-md rounded-2xl shadow-2xl border border-slate-200 overflow-hidden animate-slide-up">
+        {/* Cabecera Institucional */}
+        <div className="bg-[#001E72] text-white px-5 py-4 flex items-center justify-between">
+          <div className="flex items-center gap-2.5 min-w-0">
+            <div className="p-2 rounded-xl bg-white/10 text-[#F4BD21] shrink-0">
+              <ShieldCheck className="w-4 h-4" />
+            </div>
+            <div className="min-w-0">
+              <h3 className="text-sm font-black uppercase tracking-wider truncate">
+                Editar Usuario de Estructura
+              </h3>
+              <p className="text-[11px] text-blue-200 font-medium truncate">
+                Exclusivo Superadmin • {formatTitleCase(user.nombre_completo)}
+              </p>
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={onClose}
+            className="p-1.5 rounded-lg text-white/70 hover:text-white hover:bg-white/10 transition shrink-0"
+          >
+            <X className="w-5 h-5" />
+          </button>
+        </div>
+
+        {/* Formulario Uniforme */}
+        <form onSubmit={handleSubmit} className="p-5 space-y-3.5 max-h-[80vh] overflow-y-auto">
+          {errorMsg && (
+            <div className="p-3 bg-red-50 border border-red-200 text-red-700 rounded-xl text-xs font-bold flex items-center gap-2">
+              <AlertCircle className="w-4 h-4 shrink-0" />
+              <span>{errorMsg}</span>
+            </div>
+          )}
+
+          {successMsg && (
+            <div className="p-3 bg-emerald-50 border border-emerald-200 text-[#166534] rounded-xl text-xs font-bold flex items-center gap-2">
+              <CheckCircle2 className="w-4 h-4 shrink-0" />
+              <span>{successMsg}</span>
+            </div>
+          )}
+
+          <div>
+            <label className="text-xs font-black uppercase text-slate-700 tracking-wider block mb-1">
+              Documento / Cédula *
+            </label>
+            <input
+              type="text"
+              inputMode="numeric"
+              required
+              value={documento}
+              onChange={(e) => setDocumento(e.target.value)}
+              className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3 py-2.5 text-xs font-bold text-slate-900 font-mono focus:bg-white focus:border-[#0080FF] focus:outline-none"
+            />
+          </div>
+
+          <div>
+            <label className="text-xs font-black uppercase text-slate-700 tracking-wider block mb-1">
+              Nombre Completo *
+            </label>
+            <input
+              type="text"
+              required
+              value={nombre}
+              onChange={(e) => setNombre(e.target.value)}
+              className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3 py-2.5 text-xs font-bold text-slate-900 focus:bg-white focus:border-[#0080FF] focus:outline-none"
+            />
+          </div>
+
+          <div>
+            <label className="text-xs font-black uppercase text-slate-700 tracking-wider block mb-1">
+              Teléfono (WhatsApp) *
+            </label>
+            <input
+              type="tel"
+              inputMode="tel"
+              required
+              value={telefono}
+              onChange={(e) => setTelefono(e.target.value)}
+              className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3 py-2.5 text-xs font-bold text-slate-900 font-mono focus:bg-white focus:border-[#0080FF] focus:outline-none"
+            />
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <div>
+              <label className="text-xs font-black uppercase text-slate-700 tracking-wider block mb-1">
+                Rol en Campaña
+              </label>
+              <select
+                value={rol}
+                onChange={(e) => setRol(e.target.value as Rol)}
+                disabled={user.rol === 'gerente_general'}
+                className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3 py-2.5 text-xs font-bold text-slate-900 focus:bg-white focus:border-[#0080FF] focus:outline-none disabled:opacity-60"
+              >
+                {user.rol === 'gerente_general' && (
+                  <option value="gerente_general">Gerente General</option>
+                )}
+                <option value="coordinador">Coordinador(a)</option>
+                <option value="secretaria_general">Secretaria General</option>
+                <option value="secretaria">Secretaria de Equipo</option>
+                <option value="lider_junta_directiva">Líder Junta Directiva</option>
+                <option value="lider_equipo_operativo">Líder Equipo Operativo</option>
+                <option value="lider_barrial">Líder Barrial</option>
+                <option value="lider_veredal">Líder Veredal</option>
+              </select>
+            </div>
+
+            {needsJunta && (
+              <div>
+                <label className="text-xs font-black uppercase text-slate-700 tracking-wider block mb-1">
+                  Junta / Equipo (1 a 11)
+                </label>
+                <select
+                  value={juntaId}
+                  onChange={(e) => setJuntaId(Number(e.target.value))}
+                  className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3 py-2.5 text-xs font-bold text-slate-900 focus:bg-white focus:border-[#0080FF] focus:outline-none"
+                >
+                  {juntas.map((j) => (
+                    <option key={j.id} value={j.id}>
+                      {j.nombre}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            )}
+          </div>
+
+          <div>
+            <label className="text-xs font-black uppercase text-slate-700 tracking-wider block mb-1">
+              Nueva Contraseña (Opcional)
+            </label>
+            <input
+              type="text"
+              value={newPassword}
+              onChange={(e) => setNewPassword(e.target.value)}
+              placeholder="Dejar en blanco para mantener la actual"
+              className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3 py-2.5 text-xs font-bold text-slate-900 focus:bg-white focus:border-[#0080FF] focus:outline-none"
+            />
+          </div>
+
+          <div className="pt-2 flex items-center gap-2">
+            <button
+              type="submit"
+              disabled={saving}
+              className="flex-1 py-2.5 bg-[#001E72] hover:bg-[#001552] text-white font-black text-xs uppercase tracking-wider rounded-xl flex items-center justify-center gap-2 transition active:scale-95 shadow-sm disabled:opacity-50"
+            >
+              {saving ? <Loader2 className="w-4 h-4 animate-spin" /> : <Save className="w-4 h-4" />}
+              <span>{saving ? 'Guardando...' : 'Guardar Cambios'}</span>
+            </button>
+            <button
+              type="button"
+              onClick={onClose}
+              className="px-4 py-2.5 bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold text-xs rounded-xl transition"
+            >
+              Cancelar
+            </button>
+          </div>
+        </form>
+      </div>
+    </div>
+  );
+}

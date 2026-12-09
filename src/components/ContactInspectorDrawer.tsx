@@ -20,7 +20,7 @@ import {
   AlertCircle,
   RotateCcw
 } from 'lucide-react';
-import { Votante, NivelEstudio } from '../types';
+import { Votante, NivelEstudio, UsuarioSistema } from '../types';
 import { formatTitleCase } from '../lib/formatters';
 import { getCachedTerritory, updateVoter } from '../lib/offline-sync';
 
@@ -31,6 +31,7 @@ interface Props {
   onVoterUpdated?: (updated: Votante) => void;
   initialEditMode?: boolean;
   canEdit?: boolean;
+  systemUsers?: UsuarioSistema[];
 }
 
 export default function ContactInspectorDrawer({
@@ -40,6 +41,7 @@ export default function ContactInspectorDrawer({
   onVoterUpdated,
   initialEditMode = false,
   canEdit = true,
+  systemUsers = [],
 }: Props) {
   const [isEditing, setIsEditing] = useState(initialEditMode);
   const [editNombre, setEditNombre] = useState('');
@@ -490,7 +492,15 @@ export default function ContactInspectorDrawer({
                 <div className="p-3 rounded-xl bg-slate-50 border border-slate-200">
                   <span className="text-[10px] text-slate-500 uppercase font-bold block">Barrio / Vereda</span>
                   <strong className="text-slate-900 text-sm block mt-0.5 truncate">
-                    {voter.barrio_nombre || voter.vereda_nombre || (voter.barrio_id ? `Barrio #${voter.barrio_id}` : 'Turbo')}
+                    {voter.barrio_nombre ||
+                      voter.vereda_nombre ||
+                      (voter.barrio_id
+                        ? territory.barrios.find((b) => Number(b.id) === Number(voter.barrio_id))?.nombre ||
+                          `Barrio #${voter.barrio_id}`
+                        : voter.vereda_id
+                        ? territory.veredas.find((ver) => Number(ver.id) === Number(voter.vereda_id))?.nombre ||
+                          `Vereda #${voter.vereda_id}`
+                        : 'Turbo')}
                   </strong>
                 </div>
 
@@ -507,7 +517,15 @@ export default function ContactInspectorDrawer({
             <div className="p-3.5 rounded-xl bg-slate-50 border border-slate-200 text-xs space-y-1.5 text-slate-600">
               <div className="flex items-center justify-between">
                 <span>Registrado por:</span>
-                <strong className="text-slate-900">{voter.registrador_nombre || 'Equipo Central'}</strong>
+                <strong className="text-slate-900">
+                  {(() => {
+                    const reg = voter.registrado_por
+                      ? systemUsers.find((u) => u.id === voter.registrado_por)
+                      : undefined;
+                    if (reg) return formatTitleCase(reg.nombre_completo);
+                    return voter.registrador_nombre ? formatTitleCase(voter.registrador_nombre) : 'Equipo Central';
+                  })()}
+                </strong>
               </div>
               {voter.created_at && (
                 <div className="flex items-center justify-between">

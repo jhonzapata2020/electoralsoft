@@ -9,92 +9,6 @@ interface Props {
   onLoginSuccess: (user: UsuarioSistema) => void;
 }
 
-// Fallback local garantizado para pruebas sin conexión
-const LOCAL_FALLBACK_USERS: Record<string, Partial<UsuarioSistema>> = {
-  '1001': {
-    id: '0527efe3-623c-4522-a8f1-5efbf4d809a6',
-    documento: '1001',
-    nombre_completo: 'Janier Lloreda Valencia',
-    telefono: '3001234567',
-    correo: 'pwd:1001',
-    rol: 'gerente_general',
-    zona: 'urbano',
-    meta_minima: 20000,
-    is_active: true,
-  },
-  '1002': {
-    id: '4e7df4ad-99e7-4200-a164-654d5586b98a',
-    documento: '1002',
-    nombre_completo: 'Coordinador General',
-    telefono: '3002345678',
-    correo: 'pwd:1002',
-    rol: 'coordinador',
-    zona: 'urbano',
-    meta_minima: 10000,
-    is_active: true,
-  },
-  '1003': {
-    id: 'e3d7717e-9331-4853-b464-e4d102754cdd',
-    documento: '1003',
-    nombre_completo: 'Secretaria General',
-    telefono: '3003456789',
-    correo: 'pwd:1003',
-    rol: 'secretaria_general',
-    zona: 'urbano',
-    meta_minima: 5000,
-    is_active: true,
-  },
-  '1004': {
-    id: '63e02c75-4659-472a-9608-14bec2ac8645',
-    documento: '1004',
-    nombre_completo: 'Secretaria Equipo Operativo 1',
-    telefono: '3004567890',
-    correo: 'pwd:1004',
-    rol: 'secretaria',
-    zona: 'urbano',
-    junta_directiva_id: 1,
-    meta_minima: 500,
-    is_active: true,
-  },
-  '1005': {
-    id: 'abef0122-b8b4-40ba-b8ea-f3f4f585c590',
-    documento: '1005',
-    nombre_completo: 'Líder Equipo Operativo 1',
-    telefono: '3005678901',
-    correo: 'pwd:1005',
-    rol: 'lider_junta_directiva',
-    zona: 'urbano',
-    junta_directiva_id: 1,
-    meta_minima: 25,
-    is_active: true,
-  },
-  '1006': {
-    id: '3c3b104c-3893-42b6-933e-61a27c74dc0a',
-    documento: '1006',
-    nombre_completo: 'Líder Barrial El Bosque',
-    telefono: '3006789012',
-    correo: 'pwd:1006',
-    rol: 'lider_barrial',
-    zona: 'urbano',
-    junta_directiva_id: 1,
-    meta_minima: 10,
-    is_active: true,
-  },
-  '1007': {
-    id: 'afb04d33-5269-42f3-b989-7226823fee9e',
-    documento: '1007',
-    nombre_completo: 'Líder Veredal Currulao',
-    telefono: '3007890123',
-    correo: 'pwd:1007',
-    rol: 'lider_veredal',
-    zona: 'rural',
-    corregimiento_id: 1,
-    vereda_id: 1,
-    meta_minima: 15,
-    is_active: true,
-  },
-};
-
 export default function AuthScreen({ onLoginSuccess }: Props) {
   const [documento, setDocumento] = useState('');
   const [password, setPassword] = useState('');
@@ -133,31 +47,15 @@ export default function AuthScreen({ onLoginSuccess }: Props) {
         return;
       }
 
-      // Si la API responde con credencial incorrecta
-      if (res.status === 401 || res.status === 404) {
-        const fallback = LOCAL_FALLBACK_USERS[docClean];
-        if (fallback && passClean === docClean) {
-          const user = fallback as UsuarioSistema;
-          setCurrentUser(user);
-          onLoginSuccess(user);
-          return;
-        }
+      // Si la API responde con credencial incorrecta o error controlado
+      if (!res.ok) {
         setErrorMsg(json.error || 'Cédula o contraseña incorrecta.');
         setLoading(false);
         return;
       }
 
       throw new Error(json.error || 'Error del servidor');
-    } catch (err: any) {
-      // Fallback si no hay internet o el servidor API no responde
-      const fallback = LOCAL_FALLBACK_USERS[docClean];
-      if (fallback && passClean === docClean) {
-        const user = fallback as UsuarioSistema;
-        setCurrentUser(user);
-        onLoginSuccess(user);
-        return;
-      }
-
+    } catch {
       setErrorMsg('No se pudo conectar al servidor. Verifica tu señal.');
     } finally {
       setLoading(false);

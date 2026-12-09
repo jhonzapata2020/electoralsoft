@@ -52,6 +52,7 @@ import EditVoterModal from './EditVoterModal';
 import TerritoryDrilldownModal, { DrilldownTarget } from './TerritoryDrilldownModal';
 import InlineTerritoryBreakdown from './InlineTerritoryBreakdown';
 import BirthdaysPanel from './BirthdaysPanel';
+import EditSystemUserModal from './EditSystemUserModal';
 import { formatTitleCase } from '../lib/formatters';
 import { getBirthdayStatus } from '../lib/voter-metadata';
 
@@ -69,6 +70,7 @@ export default function WarRoomDashboard({ currentUser, allVoters, onLogout, onV
   const [searchTerm, setSearchTerm] = useState('');
   const [roleFilter, setRoleFilter] = useState<string>('todos');
   const [drilldownTarget, setDrilldownTarget] = useState<DrilldownTarget | null>(null);
+  const [editingSystemUser, setEditingSystemUser] = useState<UsuarioSistema | null>(null);
   const [estudioFilter, setEstudioFilter] = useState<string>('todos');
 
   // Datos en vivo sincronizados con la base de datos
@@ -1302,6 +1304,17 @@ ${typeof window !== 'undefined' ? window.location.origin : 'https://electoralsof
                             </td>
                             <td className="p-3.5 text-center">
                               <div className="flex items-center justify-center gap-2">
+                                {currentUser.rol === 'gerente_general' && (
+                                  <button
+                                    type="button"
+                                    onClick={() => setEditingSystemUser(u)}
+                                    className="px-2.5 py-1 bg-[#0080FF] hover:bg-[#0070e0] text-white rounded-lg text-[11px] font-black flex items-center gap-1 transition active:scale-95"
+                                    title="Editar documento, nombre, teléfono o rol (Solo Superadmin)"
+                                  >
+                                    <Pencil className="w-3 h-3" />
+                                    <span>Editar</span>
+                                  </button>
+                                )}
                                 <a
                                   href={getWhatsAppLink(
                                     u.telefono,
@@ -2119,11 +2132,27 @@ ${typeof window !== 'undefined' ? window.location.origin : 'https://electoralsof
         isOpen={inspectorOpen}
         onClose={() => setInspectorOpen(false)}
         canEdit={currentUser.rol === 'gerente_general'}
+        systemUsers={systemUsers}
         onVoterUpdated={(updated) => {
           setLiveVoters((prev) =>
             prev.map((v) => (v.id === updated.id || v.documento === updated.documento ? { ...v, ...updated } : v))
           );
           setSelectedVoter(updated);
+        }}
+      />
+
+      {/* Modal Edición de Usuario de Estructura (Exclusivo Superadmin) */}
+      <EditSystemUserModal
+        user={editingSystemUser}
+        isOpen={!!editingSystemUser}
+        onClose={() => setEditingSystemUser(null)}
+        juntas={territory.juntas}
+        requesterRol={currentUser.rol}
+        onUserUpdated={(updated) => {
+          setSystemUsers((prev) =>
+            prev.map((item) => (item.id === updated.id ? { ...item, ...updated } : item))
+          );
+          setEditingSystemUser(null);
         }}
       />
 

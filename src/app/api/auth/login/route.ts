@@ -1,7 +1,14 @@
 import { NextResponse } from 'next/server';
+import bcrypt from 'bcryptjs';
+import {
+  SESSION_COOKIE_NAME,
+  signSessionToken,
+  sanitizeUser,
+  getSessionCookieOptions,
+} from '@/lib/auth-session';
 
 const SUPABASE_URL = process.env.NEXT_PUBLIC_SUPABASE_URL || 'https://ikklyhdpdyyewlcwkwjs.supabase.co';
-const SECRET_KEY = process.env.SUPABASE_SERVICE_ROLE_KEY || process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY || '';
+const SERVICE_KEY = process.env.SUPABASE_SERVICE_ROLE_KEY || '';
 
 export async function POST(req: Request) {
   try {
@@ -17,14 +24,20 @@ export async function POST(req: Request) {
       );
     }
 
-    // Consultar con clave de servicio maestra para saltar RLS
+    if (!SERVICE_KEY) {
+      return NextResponse.json(
+        { error: 'Configuración de servidor incompleta (SUPABASE_SERVICE_ROLE_KEY).' },
+        { status: 500 }
+      );
+    }
+
     const endpoint = `${SUPABASE_URL}/rest/v1/usuarios_sistema?documento=eq.${encodeURIComponent(docClean)}&is_active=eq.true&select=*`;
-    
+
     const res = await fetch(endpoint, {
       method: 'GET',
       headers: {
-        'apikey': SECRET_KEY,
-        'Authorization': `Bearer ${SECRET_KEY}`,
+        apikey: SERVICE_KEY,
+        Authorization: `Bearer ${SERVICE_KEY}`,
         'Content-Type': 'application/json',
       },
       cache: 'no-store',
@@ -48,27 +61,35 @@ export async function POST(req: Request) {
 
     const user = data[0];
 
-    // Verificar contraseña
-    let storedPassword = user.documento;
-    if (user.correo) {
-      if (user.correo.startsWith('pwd:')) {
-        storedPassword = user.correo.replace('pwd:', '').trim();
-      } else if (user.correo.includes(':::')) {
-        storedPassword = user.correo.split(':::')[1].trim();
-      }
+    if (!user.password_hash || typeof user.password_hash !== 'string') {
+      return NextResponse.json(
+        { error: 'Usuario sin credencial encriptada. Ejecuta la migración de seguridad.' },
+        { status: 401 }
+      );
     }
 
-    if (passClean !== storedPassword) {
+    const isValid = await bcrypt.compare(passClean, user.password_hash);
+    if (!isValid) {
       return NextResponse.json(
         { error: 'Contraseña incorrecta.' },
         { status: 401 }
       );
     }
 
-    return NextResponse.json({
-      success: true,
-      user,
+    const token = signSessionToken({
+      id: user.id,
+      documento: user.documento,
+      rol: user.rol,
+      zona: user.zona,
     });
+
+    const response = NextResponse.json({
+      success: true,
+      user: sanitizeUser(user),
+    });
+
+    response.cookies.set(SESSION_COOKIE_NAME, token, getSessionCookieOptions());
+    return response;
   } catch (err: any) {
     console.error('Login API error', err);
     return NextResponse.json(

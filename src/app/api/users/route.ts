@@ -1,6 +1,8 @@
 import { NextResponse } from 'next/server';
+import bcrypt from 'bcryptjs';
 import { formatTitleCase } from '@/lib/formatters';
 import { findExistingDocuments } from '@/lib/doc-uniqueness';
+import { sanitizeUser } from '@/lib/auth-session';
 
 const SUPABASE_URL = process.env.NEXT_PUBLIC_SUPABASE_URL || 'https://ikklyhdpdyyewlcwkwjs.supabase.co';
 const SECRET_KEY = process.env.SUPABASE_SERVICE_ROLE_KEY || process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY || '';
@@ -39,7 +41,7 @@ export async function GET(req: Request) {
 
     const data = await res.json();
     const mapped = (data || []).map((u: any) => ({
-      ...u,
+      ...sanitizeUser(u),
       nombre_completo: formatTitleCase(u.nombre_completo),
     }));
     return NextResponse.json(mapped);
@@ -57,6 +59,7 @@ export async function POST(req: Request) {
       nombre_completo,
       telefono,
       correo,
+      password,
       rol,
       zona,
       junta_directiva_id,
@@ -96,11 +99,29 @@ export async function POST(req: Request) {
       return NextResponse.json({ error: msg }, { status: 409 });
     }
 
+    // Extraer contraseña enviada (`password` explícito o `pwd:...` legado) y encriptarla con bcrypt
+    let rawPassword = docClean;
+    let cleanCorreo: string | null = null;
+    if (typeof password === 'string' && password.trim()) {
+      rawPassword = password.trim();
+    } else if (typeof correo === 'string' && correo.startsWith('pwd:')) {
+      rawPassword = correo.slice(4).trim() || docClean;
+    } else if (typeof correo === 'string' && correo.includes(':::')) {
+      const parts = correo.split(':::');
+      cleanCorreo = parts[0].trim() || null;
+      rawPassword = (parts[1] || '').trim() || docClean;
+    } else if (typeof correo === 'string' && correo.includes('@')) {
+      cleanCorreo = correo.trim();
+    }
+
+    const passwordHash = await bcrypt.hash(rawPassword, 10);
+
     const payload = {
       documento: docClean,
       nombre_completo: nombreClean,
       telefono: telClean,
-      correo: correo || `pwd:${docClean}`,
+      correo: cleanCorreo,
+      password_hash: passwordHash,
       rol: rol || 'lider_equipo_operativo',
       zona: zona || 'urbano',
       junta_directiva_id: junta_directiva_id ? Number(junta_directiva_id) : null,
@@ -135,17 +156,27 @@ export async function POST(req: Request) {
 
     const data = await res.json();
     const createdUser = Array.isArray(data) ? data[0] : data;
-    return NextResponse.json(createdUser, { status: 201 });
+    return NextResponse.json(sanitizeUser(createdUser), { status: 201 });
   } catch (err: any) {
     return NextResponse.json({ error: err.message || 'Error al crear usuario' }, { status: 500 });
   }
 }
 
-// PATCH: Actualizar usuario (estado is_active, telefono, nombre_completo)
+// PATCH: Actualizar usuario (estado is_active, telefono, nombre_completo, documento, rol, junta, password)
 export async function PATCH(req: Request) {
   try {
     const body = await req.json();
-    const { id, is_active, telefono, nombre_completo } = body;
+    const {
+      id,
+      is_active,
+      telefono,
+      nombre_completo,
+      documento,
+      rol,
+      junta_directiva_id,
+      password,
+      requester_rol,
+    } = body;
 
     if (!id) {
       return NextResponse.json({ error: 'ID de usuario es requerido.' }, { status: 400 });
@@ -153,8 +184,51 @@ export async function PATCH(req: Request) {
 
     const updatePayload: any = {};
     if (is_active !== undefined) updatePayload.is_active = is_active;
-    if (telefono !== undefined) updatePayload.telefono = telefono.trim();
-    if (nombre_completo !== undefined) updatePayload.nombre_completo = formatTitleCase(nombre_completo);
+    if (telefono !== undefined) updatePayload.telefono = String(telefono).trim();
+    if (nombre_completo !== undefined) updatePayload.nombre_completo = formatTitleCase(String(nombre_completo));
+
+    // Cambio de documento / rol / junta / contraseña reservado al Gerente General
+    if (documento !== undefined || rol !== undefined || junta_directiva_id !== undefined || password) {
+      if (requester_rol !== 'gerente_general') {
+        return NextResponse.json(
+          { error: 'Permiso denegado: Solo el Gerente General puede editar cédula, rol o credenciales.' },
+          { status: 403 }
+        );
+      }
+
+      if (documento !== undefined) {
+        const docClean = String(documento).trim();
+        if (!docClean) {
+          return NextResponse.json({ error: 'El número de documento no puede estar vacío.' }, { status: 400 });
+        }
+        const conflicts = await findExistingDocuments(SUPABASE_URL, SECRET_KEY, [docClean]);
+        const realConflict = conflicts.find((c) => c.source === 'votante' || c.id !== id);
+        if (realConflict) {
+          return NextResponse.json(
+            {
+              error:
+                realConflict.source === 'usuario'
+                  ? `La cédula ${docClean} ya pertenece a otro usuario (${formatTitleCase(realConflict.nombre_completo)}).`
+                  : `La cédula ${docClean} ya está registrada en el censo de votantes (${formatTitleCase(realConflict.nombre_completo)}).`,
+            },
+            { status: 409 }
+          );
+        }
+        updatePayload.documento = docClean;
+      }
+
+      if (rol !== undefined) {
+        updatePayload.rol = rol;
+      }
+
+      if (junta_directiva_id !== undefined) {
+        updatePayload.junta_directiva_id = junta_directiva_id ? Number(junta_directiva_id) : null;
+      }
+
+      if (typeof password === 'string' && password.trim()) {
+        updatePayload.password_hash = await bcrypt.hash(password.trim(), 10);
+      }
+    }
 
     const endpoint = `${SUPABASE_URL}/rest/v1/usuarios_sistema?id=eq.${encodeURIComponent(id)}`;
     const res = await fetch(endpoint, {
@@ -170,11 +244,18 @@ export async function PATCH(req: Request) {
 
     if (!res.ok) {
       const errText = await res.text();
+      if (errText.includes('23505') || errText.includes('duplicate') || errText.includes('unique')) {
+        return NextResponse.json(
+          { error: 'Esta cédula ya está registrada en otro usuario.' },
+          { status: 409 }
+        );
+      }
       return NextResponse.json({ error: errText }, { status: res.status });
     }
 
     const data = await res.json();
-    return NextResponse.json(Array.isArray(data) ? data[0] : data);
+    const updatedUser = Array.isArray(data) ? data[0] : data;
+    return NextResponse.json(sanitizeUser(updatedUser));
   } catch (err: any) {
     return NextResponse.json({ error: err.message || 'Error al actualizar usuario' }, { status: 500 });
   }

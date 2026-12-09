@@ -17,22 +17,47 @@ export default function HomePage() {
   const [isMounted, setIsMounted] = useState(false);
 
   useEffect(() => {
-    setIsMounted(true);
-    // 1. Cargar sesión local
-    const saved = getCurrentUser();
-    if (saved) {
-      setLocalCurrentUser(saved);
-    }
+    let active = true;
 
-    // 2. Precargar catálogo de territorio
+    // 1. Precargar catálogo de territorio y caché local de votantes
     syncTerritoryCache();
-
-    // 3. Cargar votantes locales
     const localList = getLocalVoters();
     setVoters(localList);
 
-    // 4. Cargar votantes remotos en segundo plano
-    const fetchRemote = async () => {
+    // 2. Validar sesión autenticada desde la cookie del servidor (/api/auth/me)
+    const initAuthAndData = async () => {
+      try {
+        const meRes = await fetch('/api/auth/me', { cache: 'no-store' });
+        if (meRes.ok) {
+          const meData = await meRes.json();
+          if (active && meData?.user) {
+            setLocalCurrentUser(meData.user);
+            setCurrentUser(meData.user);
+          } else if (active) {
+            setLocalCurrentUser(null);
+            setCurrentUser(null);
+          }
+        } else if (active) {
+          // Si está sin internet, usar caché local; si el servidor responde 401, exigir login
+          if (meRes.status === 401) {
+            setLocalCurrentUser(null);
+            setCurrentUser(null);
+          } else {
+            const saved = getCurrentUser();
+            if (saved) setLocalCurrentUser(saved);
+          }
+        }
+      } catch {
+        // Sin conexión de red: mantener caché local si ya había sesión previa
+        if (active) {
+          const saved = getCurrentUser();
+          if (saved) setLocalCurrentUser(saved);
+        }
+      } finally {
+        if (active) setIsMounted(true);
+      }
+
+      // 3. Cargar votantes remotos en segundo plano
       if (typeof navigator !== 'undefined' && navigator.onLine) {
         try {
           const res = await fetch('/api/voters');
@@ -46,7 +71,7 @@ export default function HomePage() {
                 map.set(lv.documento, lv);
               }
             });
-            setVoters(Array.from(map.values()));
+            if (active) setVoters(Array.from(map.values()));
           }
         } catch (err) {
           console.warn('API fetch background', err);
@@ -54,7 +79,11 @@ export default function HomePage() {
       }
     };
 
-    fetchRemote();
+    initAuthAndData();
+
+    return () => {
+      active = false;
+    };
   }, []);
 
   // Suscripción Realtime
@@ -99,7 +128,12 @@ export default function HomePage() {
     }
   };
 
-  const handleLogout = () => {
+  const handleLogout = async () => {
+    try {
+      await fetch('/api/auth/logout', { method: 'POST' });
+    } catch {
+      // ignorar error de red al cerrar sesión
+    }
     setLocalCurrentUser(null);
     setCurrentUser(null);
   };
