@@ -1,22 +1,25 @@
 import { formatTitleCase } from './formatters';
+import { NivelEstudio } from '../types';
 
 export interface ParsedVoterMeta {
   profesion: string | null;
   fecha_nacimiento: string | null;
+  estudio_realizado: NivelEstudio | null;
   correo: string | null;
 }
 
 /**
- * Extrae profesión, fecha de nacimiento (`cumple:YYYY-MM-DD`) y correo real
- * desde el campo serializado `correo` almacenado en Supabase.
+ * Extrae profesión, fecha de nacimiento (`cumple:YYYY-MM-DD`), nivel de estudios (`est:...`)
+ * y correo real desde el campo serializado `correo` almacenado en Supabase.
  */
 export function parseVoterMetadata(rawCorreo?: string | null): ParsedVoterMeta {
   if (!rawCorreo) {
-    return { profesion: null, fecha_nacimiento: null, correo: null };
+    return { profesion: null, fecha_nacimiento: null, estudio_realizado: null, correo: null };
   }
 
   let profesion: string | null = null;
   let fecha_nacimiento: string | null = null;
+  let estudio_realizado: NivelEstudio | null = null;
   const emailParts: string[] = [];
 
   const segments = rawCorreo.split('|').map((s) => s.trim()).filter(Boolean);
@@ -30,9 +33,14 @@ export function parseVoterMetadata(rawCorreo?: string | null): ParsedVoterMeta {
       if (/^\d{4}-\d{2}-\d{2}$/.test(val)) {
         fecha_nacimiento = val;
       }
+    } else if (seg.startsWith('est:')) {
+      const val = seg.slice(4).trim().toLowerCase() as NivelEstudio;
+      if (['primaria', 'bachiller', 'tecnico', 'tecnologo', 'profesional', 'posgrado'].includes(val)) {
+        estudio_realizado = val;
+      }
     } else if (seg.includes('@')) {
       emailParts.push(seg);
-    } else if (!profesion && segments.length === 1) {
+    } else if (!profesion && segments.length === 1 && !seg.startsWith('pwd:') && !seg.includes(':::')) {
       // Compatibilidad con registros antiguos donde `correo` guardaba solo la profesión
       profesion = formatTitleCase(seg);
     }
@@ -41,17 +49,19 @@ export function parseVoterMetadata(rawCorreo?: string | null): ParsedVoterMeta {
   return {
     profesion,
     fecha_nacimiento,
+    estudio_realizado,
     correo: emailParts.length > 0 ? emailParts.join(' ') : null,
   };
 }
 
 /**
- * Serializa profesión, fecha de nacimiento y correo en una sola cadena
+ * Serializa profesión, fecha de nacimiento, nivel de estudio y correo en una sola cadena
  * compatible con la columna `correo` de Supabase.
  */
 export function serializeVoterMetadata(input: {
   profesion?: string | null;
   fecha_nacimiento?: string | null;
+  estudio_realizado?: string | null;
   correo?: string | null;
 }): string | null {
   const parts: string[] = [];
@@ -68,6 +78,13 @@ export function serializeVoterMetadata(input: {
     : null;
   if (dob && /^\d{4}-\d{2}-\d{2}$/.test(dob)) {
     parts.push(`cumple:${dob}`);
+  }
+
+  const est = input.estudio_realizado && input.estudio_realizado.trim()
+    ? input.estudio_realizado.trim().toLowerCase()
+    : null;
+  if (est && ['primaria', 'bachiller', 'tecnico', 'tecnologo', 'profesional', 'posgrado'].includes(est)) {
+    parts.push(`est:${est}`);
   }
 
   if (input.correo && input.correo.trim()) {

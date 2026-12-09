@@ -3,6 +3,20 @@ import bcrypt from 'bcryptjs';
 import { formatTitleCase } from '@/lib/formatters';
 import { findExistingDocuments } from '@/lib/doc-uniqueness';
 import { sanitizeUser, getServerSession } from '@/lib/auth-session';
+import { parseVoterMetadata, serializeVoterMetadata } from '@/lib/voter-metadata';
+
+function mapUserPublic(u: any) {
+  const clean = sanitizeUser(u);
+  const meta = parseVoterMetadata(clean.correo);
+  return {
+    ...clean,
+    nombre_completo: formatTitleCase(clean.nombre_completo),
+    profesion: meta.profesion,
+    fecha_nacimiento: meta.fecha_nacimiento,
+    estudio_realizado: meta.estudio_realizado,
+    correo: meta.correo,
+  };
+}
 
 const SUPABASE_URL = process.env.NEXT_PUBLIC_SUPABASE_URL || 'https://ikklyhdpdyyewlcwkwjs.supabase.co';
 const SECRET_KEY = process.env.SUPABASE_SERVICE_ROLE_KEY || process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY || '';
@@ -40,10 +54,7 @@ export async function GET(req: Request) {
     }
 
     const data = await res.json();
-    const mapped = (data || []).map((u: any) => ({
-      ...sanitizeUser(u),
-      nombre_completo: formatTitleCase(u.nombre_completo),
-    }));
+    const mapped = (data || []).map((u: any) => mapUserPublic(u));
     return NextResponse.json(mapped);
   } catch (err: any) {
     return NextResponse.json({ error: err.message || 'Error al obtener usuarios' }, { status: 500 });
@@ -60,6 +71,9 @@ export async function POST(req: Request) {
       telefono,
       correo,
       password,
+      profesion,
+      fecha_nacimiento,
+      estudio_realizado,
       rol,
       zona,
       junta_directiva_id,
@@ -115,12 +129,18 @@ export async function POST(req: Request) {
     }
 
     const passwordHash = await bcrypt.hash(rawPassword, 10);
+    const serializedMeta = serializeVoterMetadata({
+      profesion,
+      fecha_nacimiento,
+      estudio_realizado,
+      correo: cleanCorreo,
+    });
 
     const payload = {
       documento: docClean,
       nombre_completo: nombreClean,
       telefono: telClean,
-      correo: cleanCorreo,
+      correo: serializedMeta,
       password_hash: passwordHash,
       rol: rol || 'lider_equipo_operativo',
       zona: zona || 'urbano',
@@ -156,7 +176,7 @@ export async function POST(req: Request) {
 
     const data = await res.json();
     const createdUser = Array.isArray(data) ? data[0] : data;
-    return NextResponse.json(sanitizeUser(createdUser), { status: 201 });
+    return NextResponse.json(mapUserPublic(createdUser), { status: 201 });
   } catch (err: any) {
     return NextResponse.json({ error: err.message || 'Error al crear usuario' }, { status: 500 });
   }
@@ -175,6 +195,9 @@ export async function PATCH(req: Request) {
       rol,
       junta_directiva_id,
       password,
+      profesion,
+      fecha_nacimiento,
+      estudio_realizado,
       requester_rol,
     } = body;
 
@@ -222,6 +245,13 @@ export async function PATCH(req: Request) {
     if (is_active !== undefined) updatePayload.is_active = is_active;
     if (telefono !== undefined) updatePayload.telefono = String(telefono).trim();
     if (nombre_completo !== undefined) updatePayload.nombre_completo = formatTitleCase(String(nombre_completo));
+    if (profesion !== undefined || fecha_nacimiento !== undefined || estudio_realizado !== undefined) {
+      updatePayload.correo = serializeVoterMetadata({
+        profesion,
+        fecha_nacimiento,
+        estudio_realizado,
+      });
+    }
 
     // Cambio de documento / rol / junta / contraseña reservado al Gerente General
     if (documento !== undefined || rol !== undefined || junta_directiva_id !== undefined || password) {
@@ -291,7 +321,7 @@ export async function PATCH(req: Request) {
 
     const data = await res.json();
     const updatedUser = Array.isArray(data) ? data[0] : data;
-    return NextResponse.json(sanitizeUser(updatedUser));
+    return NextResponse.json(mapUserPublic(updatedUser));
   } catch (err: any) {
     return NextResponse.json({ error: err.message || 'Error al actualizar usuario' }, { status: 500 });
   }

@@ -34,6 +34,10 @@ export interface UsuarioSistema {
   meta_minima: number;
   is_active: boolean;
   created_at?: string;
+  // Perfil extendido (serializado en correo)
+  profesion?: string | null;
+  fecha_nacimiento?: string | null;
+  estudio_realizado?: NivelEstudio | null;
   // Metadata frontend
   junta_nombre?: string;
   barrio_nombre?: string;

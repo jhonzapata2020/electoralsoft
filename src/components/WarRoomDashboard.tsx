@@ -1,7 +1,7 @@
 'use client';
 
 import React, { useState, useEffect, useMemo } from 'react';
-import { UsuarioSistema, Votante, Rol } from '../types';
+import { UsuarioSistema, Votante, Rol, NivelEstudio } from '../types';
 import { supabase } from '../lib/supabase';
 import { getCachedTerritory } from '../lib/offline-sync';
 import * as XLSX from 'xlsx';
@@ -113,6 +113,9 @@ export default function WarRoomDashboard({ currentUser, allVoters, onLogout, onV
   const [newTel, setNewTel] = useState('');
   const [newRol, setNewRol] = useState<Rol>('secretaria');
   const [newJuntaId, setNewJuntaId] = useState<number>(1);
+  const [newFechaNacimiento, setNewFechaNacimiento] = useState('');
+  const [newEstudio, setNewEstudio] = useState<NivelEstudio>('bachiller');
+  const [newProfesion, setNewProfesion] = useState('');
   const [newPassword, setNewPassword] = useState('');
   const [savingUser, setSavingUser] = useState(false);
   const [createdUserSuccess, setCreatedUserSuccess] = useState<{
@@ -391,7 +394,10 @@ export default function WarRoomDashboard({ currentUser, allVoters, onLogout, onV
       documento: newDoc.trim(),
       nombre_completo: newNombre.trim(),
       telefono: newTel.trim(),
-      correo: `pwd:${pass}`,
+      password: pass,
+      fecha_nacimiento: newFechaNacimiento || null,
+      estudio_realizado: newEstudio,
+      profesion: newProfesion.trim() ? formatTitleCase(newProfesion) : null,
       rol: newRol,
       zona: 'urbano',
       junta_directiva_id: ['secretaria', 'lider_junta_directiva', 'lider_equipo_operativo'].includes(newRol) ? Number(newJuntaId) : null,
@@ -425,6 +431,9 @@ export default function WarRoomDashboard({ currentUser, allVoters, onLogout, onV
         setNewNombre('');
         setNewDoc('');
         setNewTel('');
+        setNewFechaNacimiento('');
+        setNewEstudio('bachiller');
+        setNewProfesion('');
         setNewPassword('');
       }
     } catch (err: any) {
@@ -845,19 +854,26 @@ ${typeof window !== 'undefined' ? window.location.origin : 'https://electoralsof
             }`}
           >
             <span>🎂 Cumpleaños</span>
-            {liveVoters.filter((v) => getBirthdayStatus(v.fecha_nacimiento).isToday).length > 0 && (
-              <span className="px-1.5 py-0.5 rounded-full bg-[#3FBC24] text-white text-[10px] font-black">
-                {liveVoters.filter((v) => getBirthdayStatus(v.fecha_nacimiento).isToday).length} hoy
-              </span>
-            )}
+            {(() => {
+              const totalToday =
+                liveVoters.filter((v) => getBirthdayStatus(v.fecha_nacimiento).isToday).length +
+                systemUsers.filter((u) => u.is_active && getBirthdayStatus(u.fecha_nacimiento).isToday).length;
+              return totalToday > 0 ? (
+                <span className="px-1.5 py-0.5 rounded-full bg-[#3FBC24] text-white text-[10px] font-black">
+                  {totalToday} hoy
+                </span>
+              ) : null;
+            })()}
           </button>
         </div>
 
-        {/* TAB 4: MÓDULO DE CUMPLEAÑOS DE VOTANTES */}
+        {/* TAB 4: MÓDULO DE CUMPLEAÑOS DE VOTANTES Y ESTRUCTURA */}
         {activeTab === 'cumpleanos' && (
           <BirthdaysPanel
             voters={liveVoters}
+            systemUsers={systemUsers}
             onEditVoter={(voter) => setEditingVoter(voter)}
+            onEditUser={currentUser.rol === 'gerente_general' ? (user) => setEditingSystemUser(user) : undefined}
           />
         )}
 
@@ -1925,7 +1941,7 @@ ${typeof window !== 'undefined' ? window.location.origin : 'https://electoralsof
       {/* Modal Crear Usuario (Control Total de Janier Lloreda) */}
       {userModalOpen && (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/60 backdrop-blur-sm animate-fade-in">
-          <div className="bg-white border border-slate-200 rounded-3xl w-full max-w-md p-6 space-y-4 shadow-2xl">
+          <div className="bg-white border border-slate-200 rounded-3xl w-full max-w-md max-h-[90vh] overflow-y-auto p-6 space-y-4 shadow-2xl">
             {createdUserSuccess ? (
               <div className="space-y-4 text-center py-2">
                 <div className="w-14 h-14 rounded-2xl bg-[#3FBC24]/10 text-[#2f961a] flex items-center justify-center mx-auto border border-[#3FBC24]/30">
@@ -2066,6 +2082,51 @@ ${typeof window !== 'undefined' ? window.location.origin : 'https://electoralsof
                       </select>
                     </div>
                   )}
+
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    <div>
+                      <label className="text-xs font-bold text-slate-700 uppercase tracking-wider block mb-1">
+                        Nivel de Estudios
+                      </label>
+                      <select
+                        value={newEstudio}
+                        onChange={(e) => setNewEstudio(e.target.value as NivelEstudio)}
+                        className="w-full bg-slate-50 border border-slate-200 rounded-2xl px-4 py-3 text-slate-900 text-sm font-semibold focus:border-[#0080FF] focus:outline-none focus:bg-white transition"
+                      >
+                        <option value="primaria">Primaria</option>
+                        <option value="bachiller">Bachiller</option>
+                        <option value="tecnico">Técnico</option>
+                        <option value="tecnologo">Tecnólogo</option>
+                        <option value="profesional">Profesional</option>
+                        <option value="posgrado">Posgrado</option>
+                      </select>
+                    </div>
+
+                    <div>
+                      <label className="text-xs font-bold text-slate-700 uppercase tracking-wider block mb-1">
+                        Profesión u Oficio
+                      </label>
+                      <input
+                        type="text"
+                        value={newProfesion}
+                        onChange={(e) => setNewProfesion(e.target.value)}
+                        placeholder="Ej. Secretaria, Abogado..."
+                        className="w-full bg-slate-50 border border-slate-200 rounded-2xl px-4 py-3 text-slate-900 text-sm font-semibold focus:border-[#0080FF] focus:ring-2 focus:ring-[#0080FF]/20 focus:outline-none focus:bg-white transition"
+                      />
+                    </div>
+                  </div>
+
+                  <div>
+                    <label className="text-xs font-bold text-slate-700 uppercase tracking-wider block mb-1">
+                      Fecha de Nacimiento (Cumpleaños)
+                    </label>
+                    <input
+                      type="date"
+                      value={newFechaNacimiento}
+                      onChange={(e) => setNewFechaNacimiento(e.target.value)}
+                      className="w-full bg-slate-50 border border-slate-200 rounded-2xl px-4 py-3 text-slate-900 text-sm font-semibold focus:border-[#0080FF] focus:outline-none focus:bg-white transition"
+                    />
+                  </div>
 
                   <div>
                     <label className="text-xs font-bold text-slate-700 uppercase tracking-wider block mb-1">

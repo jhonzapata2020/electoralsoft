@@ -11,19 +11,26 @@ import {
   Sparkles,
   Users
 } from 'lucide-react';
-import { Votante } from '../types';
+import { Votante, UsuarioSistema } from '../types';
 import { formatTitleCase } from '../lib/formatters';
 import { getBirthdayStatus } from '../lib/voter-metadata';
 
 interface Props {
   voters: Votante[];
+  systemUsers?: UsuarioSistema[];
   onEditVoter: (voter: Votante) => void;
+  onEditUser?: (user: UsuarioSistema) => void;
 }
 
 const DEFAULT_TEMPLATE =
   '¡Feliz cumpleaños {NOMBRE}! 🎂🎉 De parte de Janier Lloreda Valencia y todo el equipo de SOMOS Nuevas Acciones en Turbo, te deseamos un día lleno de bendiciones, salud y éxitos.';
 
-export default function BirthdaysPanel({ voters, onEditVoter }: Props) {
+export default function BirthdaysPanel({
+  voters,
+  systemUsers = [],
+  onEditVoter,
+  onEditUser,
+}: Props) {
   const [filterMode, setFilterMode] = useState<'hoy' | 'mes' | 'todos' | 'sin_fecha'>('mes');
   const [search, setSearch] = useState('');
   const [template, setTemplate] = useState(DEFAULT_TEMPLATE);
@@ -53,15 +60,41 @@ export default function BirthdaysPanel({ voters, onEditVoter }: Props) {
   };
 
   const enriched = useMemo(() => {
-    return voters.map((v) => ({
+    const voterItems = voters.map((v) => ({
+      kind: 'votante' as const,
+      id: v.id || v.documento,
+      documento: v.documento,
+      nombre_completo: v.nombre_completo,
+      telefono: v.telefono,
+      fecha_nacimiento: v.fecha_nacimiento,
+      rolLabel: 'Votante',
       voter: v,
+      user: undefined as UsuarioSistema | undefined,
       status: getBirthdayStatus(v.fecha_nacimiento),
     }));
-  }, [voters]);
+
+    const seenDocs = new Set(voterItems.map((x) => x.documento));
+    const userItems = systemUsers
+      .filter((u) => u.is_active && !seenDocs.has(u.documento))
+      .map((u) => ({
+        kind: 'usuario' as const,
+        id: u.id || u.documento,
+        documento: u.documento,
+        nombre_completo: u.nombre_completo,
+        telefono: u.telefono,
+        fecha_nacimiento: u.fecha_nacimiento,
+        rolLabel: u.rol.replace(/_/g, ' '),
+        voter: undefined as Votante | undefined,
+        user: u,
+        status: getBirthdayStatus(u.fecha_nacimiento),
+      }));
+
+    return [...voterItems, ...userItems];
+  }, [voters, systemUsers]);
 
   const todayCount = enriched.filter((x) => x.status.isToday).length;
   const monthCount = enriched.filter((x) => x.status.isThisMonth).length;
-  const withDateCount = enriched.filter((x) => Boolean(x.voter.fecha_nacimiento)).length;
+  const withDateCount = enriched.filter((x) => Boolean(x.fecha_nacimiento)).length;
   const withoutDateCount = enriched.length - withDateCount;
 
   // Si hay cumpleañeros hoy al abrir, mostrar "Hoy" por defecto si no se ha cambiado
@@ -73,15 +106,16 @@ export default function BirthdaysPanel({ voters, onEditVoter }: Props) {
 
   const filteredList = useMemo(() => {
     return enriched
-      .filter(({ voter, status }) => {
-        if (filterMode === 'hoy' && !status.isToday) return false;
-        if (filterMode === 'mes' && !status.isThisMonth) return false;
-        if (filterMode === 'todos' && !voter.fecha_nacimiento) return false;
-        if (filterMode === 'sin_fecha' && voter.fecha_nacimiento) return false;
+      .filter((item) => {
+        if (filterMode === 'hoy' && !item.status.isToday) return false;
+        if (filterMode === 'mes' && !item.status.isThisMonth) return false;
+        if (filterMode === 'todos' && !item.fecha_nacimiento) return false;
+        if (filterMode === 'sin_fecha' && item.fecha_nacimiento) return false;
         if (q) {
           return (
-            voter.nombre_completo.toLowerCase().includes(q) ||
-            voter.documento.includes(q)
+            item.nombre_completo.toLowerCase().includes(q) ||
+            item.documento.includes(q) ||
+            item.rolLabel.toLowerCase().includes(q)
           );
         }
         return true;
@@ -89,16 +123,16 @@ export default function BirthdaysPanel({ voters, onEditVoter }: Props) {
       .sort((a, b) => {
         if (a.status.isToday && !b.status.isToday) return -1;
         if (!a.status.isToday && b.status.isToday) return 1;
-        const dobA = a.voter.fecha_nacimiento || '9999-99-99';
-        const dobB = b.voter.fecha_nacimiento || '9999-99-99';
+        const dobA = a.fecha_nacimiento || '9999-99-99';
+        const dobB = b.fecha_nacimiento || '9999-99-99';
         return dobA.slice(5).localeCompare(dobB.slice(5));
       });
   }, [enriched, filterMode, q]);
 
-  const buildWhatsAppUrl = (v: Votante) => {
-    const cleanTel = (v.telefono || '').replace(/\D/g, '');
+  const buildWhatsAppUrl = (item: { telefono: string; nombre_completo: string }) => {
+    const cleanTel = (item.telefono || '').replace(/\D/g, '');
     const telWithCode = cleanTel.startsWith('57') ? cleanTel : `57${cleanTel}`;
-    const firstName = formatTitleCase(v.nombre_completo);
+    const firstName = formatTitleCase(item.nombre_completo);
     const msg = template.replace(/\{NOMBRE\}/gi, firstName);
     return `https://api.whatsapp.com/send?phone=${telWithCode}&text=${encodeURIComponent(msg)}`;
   };
@@ -241,12 +275,21 @@ export default function BirthdaysPanel({ voters, onEditVoter }: Props) {
           </div>
         ) : (
           <div className="space-y-2">
-            {filteredList.map(({ voter, status }) => {
-              const isGreeted = greetedToday.includes(voter.documento);
+            {filteredList.map((item) => {
+              const { status } = item;
+              const isGreeted = greetedToday.includes(item.documento);
+              const handleEdit = () => {
+                if (item.kind === 'votante' && item.voter) {
+                  onEditVoter(item.voter);
+                } else if (item.kind === 'usuario' && item.user && onEditUser) {
+                  onEditUser(item.user);
+                }
+              };
+              const canEditThis = item.kind === 'votante' || Boolean(onEditUser);
 
               return (
                 <div
-                  key={voter.id || voter.documento}
+                  key={`${item.kind}-${item.id}`}
                   className={`p-3 rounded-2xl border flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 transition ${
                     status.isToday
                       ? 'bg-emerald-50/70 border-emerald-200'
@@ -256,14 +299,23 @@ export default function BirthdaysPanel({ voters, onEditVoter }: Props) {
                   <div className="min-w-0">
                     <div className="flex flex-wrap items-center gap-2">
                       <span className="font-black text-sm text-slate-900 truncate">
-                        {formatTitleCase(voter.nombre_completo)}
+                        {formatTitleCase(item.nombre_completo)}
+                      </span>
+                      <span
+                        className={`text-[10px] font-bold px-2 py-0.5 rounded-full capitalize ${
+                          item.kind === 'usuario'
+                            ? 'bg-amber-50 text-[#854D0E] border border-amber-200'
+                            : 'bg-slate-100 text-slate-600'
+                        }`}
+                      >
+                        {item.rolLabel}
                       </span>
                       {status.isToday && (
                         <span className="text-[10px] font-black px-2 py-0.5 rounded-full bg-[#3FBC24] text-white">
                           🎂 ¡CUMPLE HOY!
                         </span>
                       )}
-                      {voter.fecha_nacimiento && !status.isToday && (
+                      {item.fecha_nacimiento && !status.isToday && (
                         <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-blue-50 text-[#001E72] border border-blue-200">
                           📅 {status.dayMonthLabel}
                         </span>
@@ -275,18 +327,18 @@ export default function BirthdaysPanel({ voters, onEditVoter }: Props) {
                       )}
                     </div>
                     <div className="text-xs text-slate-500 mt-0.5">
-                      <span className="font-mono">CC: {voter.documento}</span> • Tel: {voter.telefono}
+                      <span className="font-mono">CC: {item.documento}</span> • Tel: {item.telefono}
                     </div>
                   </div>
 
                   <div className="flex items-center gap-2 shrink-0">
-                    {voter.fecha_nacimiento ? (
+                    {item.fecha_nacimiento ? (
                       <>
                         <a
-                          href={buildWhatsAppUrl(voter)}
+                          href={buildWhatsAppUrl(item)}
                           target="_blank"
                           rel="noopener noreferrer"
-                          onClick={() => markGreeted(voter.documento)}
+                          onClick={() => markGreeted(item.documento)}
                           className={`px-3 py-2 rounded-xl text-xs font-black flex items-center gap-1.5 transition active:scale-95 ${
                             isGreeted
                               ? 'bg-emerald-100 text-[#166534] border border-emerald-300'
@@ -305,25 +357,27 @@ export default function BirthdaysPanel({ voters, onEditVoter }: Props) {
                             </>
                           )}
                         </a>
-                        <button
-                          type="button"
-                          onClick={() => onEditVoter(voter)}
-                          className="p-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 transition"
-                          title="Editar fecha de nacimiento"
-                        >
-                          <Pencil className="w-3.5 h-3.5" />
-                        </button>
+                        {canEditThis && (
+                          <button
+                            type="button"
+                            onClick={handleEdit}
+                            className="p-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 transition"
+                            title="Editar fecha de nacimiento"
+                          >
+                            <Pencil className="w-3.5 h-3.5" />
+                          </button>
+                        )}
                       </>
-                    ) : (
+                    ) : canEditThis ? (
                       <button
                         type="button"
-                        onClick={() => onEditVoter(voter)}
+                        onClick={handleEdit}
                         className="px-3 py-2 rounded-xl bg-[#0080FF] hover:bg-[#0070e0] text-white text-xs font-black flex items-center gap-1.5 transition active:scale-95"
                       >
                         <Pencil className="w-3.5 h-3.5" />
                         <span>Agregar Cumpleaños</span>
                       </button>
-                    )}
+                    ) : null}
                   </div>
                 </div>
               );

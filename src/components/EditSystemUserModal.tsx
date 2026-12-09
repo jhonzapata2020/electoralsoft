@@ -9,7 +9,7 @@ import {
   AlertCircle,
   ShieldCheck
 } from 'lucide-react';
-import { UsuarioSistema, Rol, JuntaDirectiva } from '../types';
+import { UsuarioSistema, Rol, JuntaDirectiva, NivelEstudio } from '../types';
 import { formatTitleCase } from '../lib/formatters';
 
 interface Props {
@@ -34,6 +34,9 @@ export default function EditSystemUserModal({
   const [telefono, setTelefono] = useState('');
   const [rol, setRol] = useState<Rol>('lider_junta_directiva');
   const [juntaId, setJuntaId] = useState<number>(1);
+  const [fechaNacimiento, setFechaNacimiento] = useState('');
+  const [estudio, setEstudio] = useState<NivelEstudio>('bachiller');
+  const [profesion, setProfesion] = useState('');
   const [newPassword, setNewPassword] = useState('');
   const [saving, setSaving] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
@@ -46,6 +49,9 @@ export default function EditSystemUserModal({
       setTelefono(user.telefono || '');
       setRol(user.rol);
       setJuntaId(user.junta_directiva_id || 1);
+      setFechaNacimiento(user.fecha_nacimiento || '');
+      setEstudio((user.estudio_realizado as NivelEstudio) || 'bachiller');
+      setProfesion(user.profesion || '');
       setNewPassword('');
       setErrorMsg(null);
       setSuccessMsg(null);
@@ -77,6 +83,9 @@ export default function EditSystemUserModal({
           telefono: telefono.trim(),
           rol,
           junta_directiva_id: needsJunta ? Number(juntaId) : null,
+          fecha_nacimiento: fechaNacimiento || null,
+          estudio_realizado: estudio,
+          profesion: profesion.trim() ? formatTitleCase(profesion) : null,
           password: newPassword.trim() || undefined,
           requester_rol: requesterRol,
         }),
@@ -231,6 +240,51 @@ export default function EditSystemUserModal({
                 </select>
               </div>
             )}
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <div>
+              <label className="text-xs font-black uppercase text-slate-700 tracking-wider block mb-1">
+                Nivel de Estudios
+              </label>
+              <select
+                value={estudio}
+                onChange={(e) => setEstudio(e.target.value as NivelEstudio)}
+                className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3 py-2.5 text-xs font-bold text-slate-900 focus:bg-white focus:border-[#0080FF] focus:outline-none"
+              >
+                <option value="primaria">Primaria</option>
+                <option value="bachiller">Bachiller</option>
+                <option value="tecnico">Técnico</option>
+                <option value="tecnologo">Tecnólogo</option>
+                <option value="profesional">Profesional</option>
+                <option value="posgrado">Posgrado</option>
+              </select>
+            </div>
+
+            <div>
+              <label className="text-xs font-black uppercase text-slate-700 tracking-wider block mb-1">
+                Profesión u Oficio
+              </label>
+              <input
+                type="text"
+                value={profesion}
+                onChange={(e) => setProfesion(e.target.value)}
+                placeholder="Ej. Secretaria, Abogado..."
+                className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3 py-2.5 text-xs font-bold text-slate-900 focus:bg-white focus:border-[#0080FF] focus:outline-none"
+              />
+            </div>
+          </div>
+
+          <div>
+            <label className="text-xs font-black uppercase text-slate-700 tracking-wider block mb-1">
+              Fecha de Nacimiento (Cumpleaños)
+            </label>
+            <input
+              type="date"
+              value={fechaNacimiento}
+              onChange={(e) => setFechaNacimiento(e.target.value)}
+              className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3 py-2.5 text-xs font-bold text-slate-900 focus:bg-white focus:border-[#0080FF] focus:outline-none"
+            />
           </div>
 
           <div>
