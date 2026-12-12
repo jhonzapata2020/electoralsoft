@@ -5,6 +5,12 @@
 
 # testing
 /coverage
+/.tmp-tests/
+
+# sensitive credential artifacts
+Credenciales_Oficiales_*.pdf
+generate_pdf.py
+scripts/migrate_auth_users.sql
 
 # next.js
 /.next/

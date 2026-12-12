@@ -5,6 +5,7 @@ import { X, Printer, Download, FileText, CheckCircle2, Award, Users, MapPin, Bri
 import { Votante, UsuarioSistema } from '../types';
 import { getCachedTerritory } from '../lib/offline-sync';
 import { formatTitleCase } from '../lib/formatters';
+import { deduplicateVoters, OFFICIAL_GENERAL_GOAL, computeGoalPercentage } from '../lib/dashboard-metrics';
 
 interface Props {
   isOpen: boolean;
@@ -37,23 +38,25 @@ export default function ReportPdfModal({
     minute: '2-digit',
   });
 
-  const totalVotantes = voters.length;
-  const urbanos = voters.filter((v) => v.zona === 'urbano').length;
-  const rurales = voters.filter((v) => v.zona === 'rural').length;
+  const { unique: uniqueVoters } = deduplicateVoters(voters);
+  const totalVotantes = uniqueVoters.length;
+  const avanceMetaGeneral = computeGoalPercentage(totalVotantes, OFFICIAL_GENERAL_GOAL);
+  const urbanos = uniqueVoters.filter((v) => v.zona === 'urbano').length;
+  const rurales = uniqueVoters.filter((v) => v.zona === 'rural').length;
 
   // Conteo de profesiones y niveles
-  const profesionales = voters.filter((v) => v.estudio_realizado === 'profesional' || v.estudio_realizado === 'posgrado').length;
-  const tecnicos = voters.filter((v) => v.estudio_realizado === 'tecnico' || v.estudio_realizado === 'tecnologo').length;
-  const bachilleres = voters.filter((v) => v.estudio_realizado === 'bachiller' || v.estudio_realizado === 'primaria').length;
+  const profesionales = uniqueVoters.filter((v) => v.estudio_realizado === 'profesional' || v.estudio_realizado === 'posgrado').length;
+  const tecnicos = uniqueVoters.filter((v) => v.estudio_realizado === 'tecnico' || v.estudio_realizado === 'tecnologo').length;
+  const bachilleres = uniqueVoters.filter((v) => v.estudio_realizado === 'bachiller' || v.estudio_realizado === 'primaria').length;
 
   // Barrios cubiertos
   const barriosCubiertos = new Set(
-    voters.filter((v) => v.barrio_id || v.barrio_nombre).map((v) => v.barrio_nombre || v.barrio_id)
+    uniqueVoters.filter((v) => v.barrio_id || v.barrio_nombre).map((v) => v.barrio_nombre || v.barrio_id)
   ).size;
 
   // Juntas cubiertas
   const juntasCubiertas = new Set(
-    voters.filter((v) => v.junta_directiva_id).map((v) => v.junta_directiva_id)
+    uniqueVoters.filter((v) => v.junta_directiva_id).map((v) => v.junta_directiva_id)
   ).size;
 
   // Mapas para resolver nombres reales de barrio/vereda y quién registró cada votante
@@ -214,8 +217,10 @@ export default function ReportPdfModal({
             <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 mb-6">
               <div className="p-3.5 bg-slate-50 rounded-xl border border-slate-200 text-center">
                 <span className="text-[10px] font-bold text-slate-500 uppercase tracking-wider block">Total Simpatizantes</span>
-                <span className="text-2xl font-black text-[#001E72] block mt-0.5">{totalVotantes}</span>
-                <span className="text-[10px] text-slate-500 font-medium">{urbanos} urb. • {rurales} rur.</span>
+                <span className="text-2xl font-black text-[#001E72] block mt-0.5">{totalVotantes.toLocaleString('es-CO')}</span>
+                <span className="text-[10px] text-slate-500 font-medium block">
+                  Meta {OFFICIAL_GENERAL_GOAL.toLocaleString('es-CO')} ({avanceMetaGeneral.display}) • {urbanos} urb. / {rurales} rur.
+                </span>
               </div>
 
               <div className="p-3.5 bg-slate-50 rounded-xl border border-slate-200 text-center">

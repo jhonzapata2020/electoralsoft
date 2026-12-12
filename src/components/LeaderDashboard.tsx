@@ -112,14 +112,9 @@ export default function LeaderDashboard({ currentUser, voters, onLogout, onVoter
           const res = await fetch(`/api/voters?doc=${encodeURIComponent(docClean)}`);
           if (res.ok) {
             const data = await res.json();
-            if (data && data.documento) {
+            if (data && data.exists) {
               setDocExists(true);
-              if (data.source === 'usuario') {
-                const rolTxt = data.rol ? data.rol.replace(/_/g, ' ') : 'usuario del sistema';
-                setDocErrorMsg(`⚠️ Ya registrado como ${rolTxt} (${data.nombre_completo}).`);
-              } else {
-                setDocErrorMsg(`⚠️ Ya registrado (${data.nombre_completo}).`);
-              }
+              setDocErrorMsg('⚠️ Esta cédula ya se encuentra registrada en el sistema.');
             } else {
               setDocExists(false);
               setDocErrorMsg('');

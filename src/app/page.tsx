@@ -4,8 +4,14 @@ export const dynamic = 'force-dynamic';
 
 import React, { useState, useEffect } from 'react';
 import { UsuarioSistema, Votante } from '../types';
-import { getCurrentUser, setCurrentUser, syncTerritoryCache, getLocalVoters } from '../lib/offline-sync';
-import { supabase } from '../lib/supabase';
+import {
+  getCurrentUser,
+  setCurrentUser,
+  syncTerritoryCache,
+  getLocalVoters,
+  clearSensitiveLocalData,
+  getPendingSyncCount,
+} from '../lib/offline-sync';
 import AuthScreen from '../components/AuthScreen';
 import LeaderDashboard from '../components/LeaderDashboard';
 import SecretaryDashboard from '../components/SecretaryDashboard';
@@ -19,51 +25,75 @@ export default function HomePage() {
   useEffect(() => {
     let active = true;
 
-    // 1. Precargar catálogo de territorio y caché local de votantes
+    // 1. Precargar catálogo de territorio (no contiene datos personales)
     syncTerritoryCache();
-    const localList = getLocalVoters();
-    setVoters(localList);
 
     // 2. Validar sesión autenticada desde la cookie del servidor (/api/auth/me)
     const initAuthAndData = async () => {
+      let authenticatedUser: UsuarioSistema | null = null;
+
       try {
         const meRes = await fetch('/api/auth/me', { cache: 'no-store' });
         if (meRes.ok) {
           const meData = await meRes.json();
           if (active && meData?.user) {
-            setLocalCurrentUser(meData.user);
-            setCurrentUser(meData.user);
+            authenticatedUser = meData.user as UsuarioSistema;
+            setLocalCurrentUser(authenticatedUser);
+            setCurrentUser(authenticatedUser);
           } else if (active) {
+            clearSensitiveLocalData();
             setLocalCurrentUser(null);
-            setCurrentUser(null);
+            setVoters([]);
           }
         } else if (active) {
-          // Si está sin internet, usar caché local; si el servidor responde 401, exigir login
+          // Si el servidor responde 401, exigir login y limpiar caché local de datos personales
           if (meRes.status === 401) {
+            clearSensitiveLocalData();
             setLocalCurrentUser(null);
-            setCurrentUser(null);
+            setVoters([]);
           } else {
             const saved = getCurrentUser();
-            if (saved) setLocalCurrentUser(saved);
+            if (saved) {
+              authenticatedUser = saved;
+              setLocalCurrentUser(saved);
+            }
           }
         }
       } catch {
-        // Sin conexión de red: mantener caché local si ya había sesión previa
+        // Sin conexión de red: mantener caché local solo si ya había sesión previa
         if (active) {
           const saved = getCurrentUser();
-          if (saved) setLocalCurrentUser(saved);
+          if (saved) {
+            authenticatedUser = saved;
+            setLocalCurrentUser(saved);
+          }
         }
       } finally {
         if (active) setIsMounted(true);
       }
 
-      // 3. Cargar votantes remotos en segundo plano
+      if (!authenticatedUser || !active) return;
+
+      const isWarRoom = ['gerente_general', 'coordinador', 'secretaria_general'].includes(authenticatedUser.rol);
+
+      // Para Sala de Mando no descargamos el censo completo en la carga inicial:
+      // WarRoomDashboard usa /api/dashboard/summary y paginación real en /api/voters?paginated=true
+      if (isWarRoom) {
+        if (active) setVoters([]);
+        return;
+      }
+
+      // Cargar caché local solo para el usuario autenticado (roles de campo / secretaría)
+      const localList = getLocalVoters(authenticatedUser.id);
+      if (active) setVoters(localList);
+
+      // 3. Cargar votantes remotos autorizados del ámbito del usuario (sin Supabase Realtime directo)
       if (typeof navigator !== 'undefined' && navigator.onLine) {
         try {
-          const res = await fetch('/api/voters');
+          const res = await fetch('/api/voters', { cache: 'no-store' });
           if (res.ok) {
             const data = await res.json();
-            const remoteList = data as Votante[];
+            const remoteList = Array.isArray(data) ? (data as Votante[]) : [];
             const map = new Map<string, Votante>();
             remoteList.forEach((rv) => map.set(rv.documento, { ...rv, _synced: true }));
             localList.forEach((lv) => {
@@ -86,38 +116,17 @@ export default function HomePage() {
     };
   }, []);
 
-  // Suscripción Realtime
-  useEffect(() => {
-    if (!currentUser) return;
-
-    const channel = supabase
-      .channel('realtime_votantes_home')
-      .on(
-        'postgres_changes',
-        { event: 'INSERT', schema: 'public', table: 'votantes' },
-        (payload) => {
-          const newVoter = payload.new as Votante;
-          setVoters((prev) => {
-            if (prev.some((v) => v.documento === newVoter.documento)) {
-              return prev.map((v) => (v.documento === newVoter.documento ? { ...newVoter, _synced: true } : v));
-            }
-            return [{ ...newVoter, _synced: true }, ...prev];
-          });
-        }
-      )
-      .subscribe();
-
-    return () => {
-      supabase.removeChannel(channel);
-    };
-  }, [currentUser]);
-
   const handleLogin = (user: UsuarioSistema) => {
     setLocalCurrentUser(user);
     setCurrentUser(user);
-    // Sincronizar censo de inmediato al iniciar sesión
+    const isWarRoom = ['gerente_general', 'coordinador', 'secretaria_general'].includes(user.rol);
+    // Para War Room el tablero usa /api/dashboard/summary + paginación real bajo demanda
+    if (isWarRoom) {
+      setVoters([]);
+      return;
+    }
     if (typeof navigator !== 'undefined' && navigator.onLine) {
-      fetch('/api/voters')
+      fetch('/api/voters', { cache: 'no-store' })
         .then((r) => r.json())
         .then((data) => {
           if (Array.isArray(data)) {
@@ -129,13 +138,22 @@ export default function HomePage() {
   };
 
   const handleLogout = async () => {
+    const pendingCount = getPendingSyncCount();
+    if (pendingCount > 0) {
+      const proceed = confirm(
+        `Hay ${pendingCount} registro(s) offline pendientes de sincronizar en este dispositivo. Al cerrar sesión se limpiará la caché local de datos personales, pero los pendientes quedarán en cola hasta reconectar. ¿Deseas cerrar sesión?`
+      );
+      if (!proceed) return;
+    }
+
     try {
       await fetch('/api/auth/logout', { method: 'POST' });
     } catch {
       // ignorar error de red al cerrar sesión
     }
+    clearSensitiveLocalData();
+    setVoters([]);
     setLocalCurrentUser(null);
-    setCurrentUser(null);
   };
 
   const handleVoterAdded = (newVoter: Votante) => {

@@ -17,7 +17,6 @@ interface Props {
   isOpen: boolean;
   onClose: () => void;
   juntas: JuntaDirectiva[];
-  requesterRol: Rol;
   onUserUpdated: (updated: UsuarioSistema) => void;
 }
 
@@ -26,7 +25,6 @@ export default function EditSystemUserModal({
   isOpen,
   onClose,
   juntas,
-  requesterRol,
   onUserUpdated,
 }: Props) {
   const [documento, setDocumento] = useState('');
@@ -87,7 +85,6 @@ export default function EditSystemUserModal({
           estudio_realizado: estudio,
           profesion: profesion.trim() ? formatTitleCase(profesion) : null,
           password: newPassword.trim() || undefined,
-          requester_rol: requesterRol,
         }),
       });
 

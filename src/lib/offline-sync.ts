@@ -1,4 +1,3 @@
-import { supabase } from './supabase';
 import { Votante, UsuarioSistema, JuntaDirectiva, Barrio, Corregimiento, Vereda } from '../types';
 import {
   OFFICIAL_JUNTAS,
@@ -7,9 +6,42 @@ import {
   OFFICIAL_VEREDAS,
 } from './territory-data';
 
+export type QueuedVoter = Votante & {
+  _owner_user_id?: string;
+};
+
+export type QueuedUser = UsuarioSistema & {
+  _owner_user_id?: string;
+};
+
+/**
+ * Separa pendientes propios del usuario activo de pendientes pertenecientes a otra cuenta.
+ * Nunca descarta ni reasigna registros de otro usuario.
+ */
+export function partitionPendingByOwner<T extends { _owner_user_id?: string; registrado_por?: string }>(
+  items: T[],
+  activeUserId: string | null | undefined
+): { own: T[]; foreign: T[] } {
+  if (!activeUserId) {
+    return { own: [], foreign: [...items] };
+  }
+  const own: T[] = [];
+  const foreign: T[] = [];
+  for (const item of items) {
+    const ownerId = item._owner_user_id || item.registrado_por || '';
+    if (ownerId && ownerId === activeUserId) {
+      own.push(item);
+    } else {
+      foreign.push(item);
+    }
+  }
+  return { own, foreign };
+}
+
 const STORAGE_KEYS = {
   CURRENT_USER: 'psp_current_user',
   VOTERS_CACHE: 'psp_voters_cache',
+  VOTERS_CACHE_META: 'psp_voters_cache_meta',
   PENDING_VOTERS: 'psp_pending_voters',
   PENDING_USERS: 'psp_pending_users',
   JUNTAS: 'psp_territory_juntas',
@@ -17,6 +49,9 @@ const STORAGE_KEYS = {
   CORREGIMIENTOS: 'psp_territory_corregimientos',
   VEREDAS: 'psp_territory_veredas',
 };
+
+// Retención máxima de caché local de simpatizantes en dispositivos compartidos (24 horas)
+const VOTERS_CACHE_TTL_MS = 24 * 60 * 60 * 1000;
 
 // --- Manejo Seguro de LocalStorage ---
 function getStorage<T>(key: string, defaultValue: T): T {
@@ -48,51 +83,24 @@ export function getCurrentUser(): UsuarioSistema | null {
   return getStorage<UsuarioSistema | null>(STORAGE_KEYS.CURRENT_USER, null);
 }
 
-// --- Precarga y Cache Territorial ---
+// --- Precarga y Cache Territorial (Catálogo Oficial sin acceso directo desde navegador a Supabase) ---
 export async function syncTerritoryCache(): Promise<{
   juntas: JuntaDirectiva[];
   barrios: Barrio[];
   corregimientos: Corregimiento[];
   veredas: Vereda[];
 }> {
-  // Si estamos offline, devolver de localStorage
-  if (typeof window !== 'undefined' && !navigator.onLine) {
-    return {
-      juntas: getStorage<JuntaDirectiva[]>(STORAGE_KEYS.JUNTAS, []),
-      barrios: getStorage<Barrio[]>(STORAGE_KEYS.BARRIOS, []),
-      corregimientos: getStorage<Corregimiento[]>(STORAGE_KEYS.CORREGIMIENTOS, []),
-      veredas: getStorage<Vereda[]>(STORAGE_KEYS.VEREDAS, []),
-    };
-  }
+  setStorage(STORAGE_KEYS.JUNTAS, OFFICIAL_JUNTAS);
+  setStorage(STORAGE_KEYS.BARRIOS, OFFICIAL_BARRIOS);
+  setStorage(STORAGE_KEYS.CORREGIMIENTOS, OFFICIAL_CORREGIMIENTOS);
+  setStorage(STORAGE_KEYS.VEREDAS, OFFICIAL_VEREDAS);
 
-  try {
-    const [jRes, bRes, cRes, vRes] = await Promise.all([
-      supabase.from('juntas_directivas').select('*').order('numero', { ascending: true }),
-      supabase.from('barrios').select('*').order('nombre', { ascending: true }),
-      supabase.from('corregimientos').select('*').order('nombre', { ascending: true }),
-      supabase.from('veredas').select('*').order('nombre', { ascending: true }),
-    ]);
-
-    const juntas = (jRes.data as JuntaDirectiva[]) || getStorage<JuntaDirectiva[]>(STORAGE_KEYS.JUNTAS, []);
-    const barrios = (bRes.data as Barrio[]) || getStorage<Barrio[]>(STORAGE_KEYS.BARRIOS, []);
-    const corregimientos = (cRes.data as Corregimiento[]) || getStorage<Corregimiento[]>(STORAGE_KEYS.CORREGIMIENTOS, []);
-    const veredas = (vRes.data as Vereda[]) || getStorage<Vereda[]>(STORAGE_KEYS.VEREDAS, []);
-
-    setStorage(STORAGE_KEYS.JUNTAS, juntas);
-    setStorage(STORAGE_KEYS.BARRIOS, barrios);
-    setStorage(STORAGE_KEYS.CORREGIMIENTOS, corregimientos);
-    setStorage(STORAGE_KEYS.VEREDAS, veredas);
-
-    return { juntas, barrios, corregimientos, veredas };
-  } catch (err) {
-    console.warn('No se pudo actualizar territorio remoto, usando caché local', err);
-    return {
-      juntas: getStorage<JuntaDirectiva[]>(STORAGE_KEYS.JUNTAS, []),
-      barrios: getStorage<Barrio[]>(STORAGE_KEYS.BARRIOS, []),
-      corregimientos: getStorage<Corregimiento[]>(STORAGE_KEYS.CORREGIMIENTOS, []),
-      veredas: getStorage<Vereda[]>(STORAGE_KEYS.VEREDAS, []),
-    };
-  }
+  return {
+    juntas: OFFICIAL_JUNTAS,
+    barrios: OFFICIAL_BARRIOS,
+    corregimientos: OFFICIAL_CORREGIMIENTOS,
+    veredas: OFFICIAL_VEREDAS,
+  };
 }
 
 // Fallback predeterminado de los 11 Equipos Operativos Oficiales
@@ -122,19 +130,90 @@ export function getCachedTerritory() {
   };
 }
 
+// --- Limpieza segura de datos personales en dispositivos compartidos ---
+export function clearSensitiveLocalData(options?: { forceClearPending?: boolean }): {
+  remainingPendingCount: number;
+} {
+  if (typeof window === 'undefined') return { remainingPendingCount: 0 };
+
+  try {
+    window.localStorage.removeItem(STORAGE_KEYS.CURRENT_USER);
+    window.localStorage.removeItem(STORAGE_KEYS.VOTERS_CACHE);
+    window.localStorage.removeItem(STORAGE_KEYS.VOTERS_CACHE_META);
+    window.localStorage.removeItem(STORAGE_KEYS.PENDING_USERS);
+
+    // Limpiar marcas locales de cumpleaños enviados
+    const keysToRemove: string[] = [];
+    for (let i = 0; i < window.localStorage.length; i++) {
+      const k = window.localStorage.key(i);
+      if (k && k.startsWith('psp_cumple_enviados_')) {
+        keysToRemove.push(k);
+      }
+    }
+    keysToRemove.forEach((k) => window.localStorage.removeItem(k));
+
+    const pendingVoters = getStorage<Votante[]>(STORAGE_KEYS.PENDING_VOTERS, []);
+    if (options?.forceClearPending || pendingVoters.length === 0) {
+      window.localStorage.removeItem(STORAGE_KEYS.PENDING_VOTERS);
+      return { remainingPendingCount: 0 };
+    }
+
+    return { remainingPendingCount: pendingVoters.length };
+  } catch {
+    return { remainingPendingCount: 0 };
+  }
+}
+
 // --- Votantes: Guardado Local y Cola de Sincronización ---
+function saveVotersCache(voters: Votante[]): void {
+  setStorage(STORAGE_KEYS.VOTERS_CACHE, voters);
+  setStorage(STORAGE_KEYS.VOTERS_CACHE_META, { updatedAt: Date.now() });
+}
+
 export function getLocalVoters(registradoPorId?: string): Votante[] {
+  const meta = getStorage<{ updatedAt?: number } | null>(STORAGE_KEYS.VOTERS_CACHE_META, null);
   const voters = getStorage<Votante[]>(STORAGE_KEYS.VOTERS_CACHE, []);
+
+  // Expirar caché local antigua (> 24h) si no hay registros locales sin sincronizar
+  if (meta?.updatedAt && Date.now() - meta.updatedAt > VOTERS_CACHE_TTL_MS) {
+    const unsyncedOnly = voters.filter((v) => v._synced === false || v._is_local === true);
+    if (unsyncedOnly.length === 0) {
+      if (typeof window !== 'undefined') {
+        window.localStorage.removeItem(STORAGE_KEYS.VOTERS_CACHE);
+        window.localStorage.removeItem(STORAGE_KEYS.VOTERS_CACHE_META);
+      }
+      return [];
+    }
+    saveVotersCache(unsyncedOnly);
+    return registradoPorId
+      ? unsyncedOnly.filter((v) => v.registrado_por === registradoPorId)
+      : unsyncedOnly;
+  }
+
   if (registradoPorId) {
     return voters.filter((v) => v.registrado_por === registradoPorId);
   }
   return voters;
 }
 
-export function getPendingSyncCount(): number {
-  const pendingVoters = getStorage<Votante[]>(STORAGE_KEYS.PENDING_VOTERS, []);
-  const pendingUsers = getStorage<UsuarioSistema[]>(STORAGE_KEYS.PENDING_USERS, []);
-  return pendingVoters.length + pendingUsers.length;
+export function getPendingSyncCount(ownerUserId?: string): number {
+  const pendingVoters = getStorage<QueuedVoter[]>(STORAGE_KEYS.PENDING_VOTERS, []);
+  const pendingUsers = getStorage<QueuedUser[]>(STORAGE_KEYS.PENDING_USERS, []);
+  if (!ownerUserId) {
+    return pendingVoters.length + pendingUsers.length;
+  }
+  const ownVoters = partitionPendingByOwner(pendingVoters, ownerUserId).own;
+  const ownUsers = partitionPendingByOwner(pendingUsers, ownerUserId).own;
+  return ownVoters.length + ownUsers.length;
+}
+
+export function getForeignPendingSyncCount(activeUserId: string): number {
+  const pendingVoters = getStorage<QueuedVoter[]>(STORAGE_KEYS.PENDING_VOTERS, []);
+  const pendingUsers = getStorage<QueuedUser[]>(STORAGE_KEYS.PENDING_USERS, []);
+  return (
+    partitionPendingByOwner(pendingVoters, activeUserId).foreign.length +
+    partitionPendingByOwner(pendingUsers, activeUserId).foreign.length
+  );
 }
 
 export async function registerVoter(voterData: Omit<Votante, 'id' | 'created_at'>): Promise<{
@@ -143,18 +222,21 @@ export async function registerVoter(voterData: Omit<Votante, 'id' | 'created_at'
   isOffline: boolean;
   message: string;
 }> {
+  const activeUser = getCurrentUser();
+  const ownerUserId = activeUser?.id || voterData.registrado_por;
   const newId = typeof crypto !== 'undefined' && crypto.randomUUID ? crypto.randomUUID() : 'local_' + Date.now();
-  const newVoter: Votante = {
+  const newVoter: QueuedVoter = {
     ...voterData,
     id: newId,
     created_at: new Date().toISOString(),
     _is_local: true,
     _synced: false,
+    _owner_user_id: ownerUserId,
   };
 
   // 1. Guardar de inmediato en cache local
   const currentCache = getStorage<Votante[]>(STORAGE_KEYS.VOTERS_CACHE, []);
-  setStorage(STORAGE_KEYS.VOTERS_CACHE, [newVoter, ...currentCache]);
+  saveVotersCache([newVoter, ...currentCache]);
 
   // 2. Si no hay conexión, agregar a cola de pendientes y avisar
   const isOnline = typeof navigator !== 'undefined' && navigator.onLine;
@@ -270,26 +352,44 @@ export async function updateVoter(
 let isSyncing = false;
 
 export async function processSyncQueue(
-  onSyncSuccess?: (syncedCount: number) => void
-): Promise<{ syncedCount: number; errorsCount: number }> {
-  if (isSyncing) return { syncedCount: 0, errorsCount: 0 };
+  onSyncSuccess?: (syncedCount: number) => void,
+  expectedUserId?: string
+): Promise<{ syncedCount: number; errorsCount: number; blockedForeignCount: number }> {
+  if (isSyncing) return { syncedCount: 0, errorsCount: 0, blockedForeignCount: 0 };
   if (typeof navigator !== 'undefined' && !navigator.onLine) {
-    return { syncedCount: 0, errorsCount: 0 };
+    return { syncedCount: 0, errorsCount: 0, blockedForeignCount: 0 };
+  }
+
+  const activeUserId = expectedUserId || getCurrentUser()?.id || null;
+  if (!activeUserId) {
+    const totalPending = getPendingSyncCount();
+    return { syncedCount: 0, errorsCount: 0, blockedForeignCount: totalPending };
   }
 
   isSyncing = true;
   let syncedCount = 0;
   let errorsCount = 0;
+  let blockedForeignCount = 0;
 
   try {
-    // 1. Sincronizar Votantes pendientes
-    const pendingVoters = getStorage<Votante[]>(STORAGE_KEYS.PENDING_VOTERS, []);
+    // 1. Sincronizar SOLO votantes pendientes del usuario autenticado actual; preservar los de otras cuentas
+    const pendingVoters = getStorage<QueuedVoter[]>(STORAGE_KEYS.PENDING_VOTERS, []);
     if (pendingVoters.length > 0) {
-      const remainingVoters: Votante[] = [];
+      const { own, foreign } = partitionPendingByOwner(pendingVoters, activeUserId);
+      blockedForeignCount += foreign.length;
+      const remainingOwnVoters: QueuedVoter[] = [];
 
-      for (const voter of pendingVoters) {
+      for (const voter of own) {
         try {
-          const { _is_local, _synced, barrio_nombre, vereda_nombre, registrador_nombre, ...payload } = voter;
+          const {
+            _is_local,
+            _synced,
+            _owner_user_id,
+            barrio_nombre,
+            vereda_nombre,
+            registrador_nombre,
+            ...payload
+          } = voter;
           const res = await fetch('/api/voters', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
@@ -297,32 +397,42 @@ export async function processSyncQueue(
           });
 
           if (!res.ok) {
-            console.error('Error sincronizando votante:', voter.documento);
-            remainingVoters.push(voter);
+            console.error('[AutoSync] Error sincronizando un registro pendiente. HTTP', res.status);
+            remainingOwnVoters.push(voter);
             errorsCount++;
           } else {
             syncedCount++;
             // Marcar como sincronizado en cache
             const cache = getStorage<Votante[]>(STORAGE_KEYS.VOTERS_CACHE, []);
             const updated = cache.map((c) => (c.id === voter.id ? { ...c, _synced: true, _is_local: false } : c));
-            setStorage(STORAGE_KEYS.VOTERS_CACHE, updated);
+            saveVotersCache(updated);
           }
-        } catch (err) {
-          remainingVoters.push(voter);
+        } catch {
+          remainingOwnVoters.push(voter);
           errorsCount++;
         }
       }
 
-      setStorage(STORAGE_KEYS.PENDING_VOTERS, remainingVoters);
+      // Conservar pendientes de otras cuentas sin perderlos ni mezclarlos
+      setStorage(STORAGE_KEYS.PENDING_VOTERS, [...foreign, ...remainingOwnVoters]);
     }
 
-    // 2. Sincronizar Usuarios/Líderes creados offline si los hay
-    const pendingUsers = getStorage<UsuarioSistema[]>(STORAGE_KEYS.PENDING_USERS, []);
+    // 2. Sincronizar SOLO usuarios pendientes del usuario autenticado actual
+    const pendingUsers = getStorage<QueuedUser[]>(STORAGE_KEYS.PENDING_USERS, []);
     if (pendingUsers.length > 0) {
-      const remainingUsers: UsuarioSistema[] = [];
-      for (const user of pendingUsers) {
+      const { own, foreign } = partitionPendingByOwner(pendingUsers, activeUserId);
+      blockedForeignCount += foreign.length;
+      const remainingOwnUsers: QueuedUser[] = [];
+      for (const user of own) {
         try {
-          const { junta_nombre, barrio_nombre, corregimiento_nombre, vereda_nombre, ...payload } = user;
+          const {
+            _owner_user_id,
+            junta_nombre,
+            barrio_nombre,
+            corregimiento_nombre,
+            vereda_nombre,
+            ...payload
+          } = user;
           const res = await fetch('/api/users', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
@@ -330,17 +440,17 @@ export async function processSyncQueue(
           });
 
           if (!res.ok) {
-            remainingUsers.push(user);
+            remainingOwnUsers.push(user);
             errorsCount++;
           } else {
             syncedCount++;
           }
-        } catch (err) {
-          remainingUsers.push(user);
+        } catch {
+          remainingOwnUsers.push(user);
           errorsCount++;
         }
       }
-      setStorage(STORAGE_KEYS.PENDING_USERS, remainingUsers);
+      setStorage(STORAGE_KEYS.PENDING_USERS, [...foreign, ...remainingOwnUsers]);
     }
 
     if (syncedCount > 0 && onSyncSuccess) {
@@ -350,7 +460,7 @@ export async function processSyncQueue(
     isSyncing = false;
   }
 
-  return { syncedCount, errorsCount };
+  return { syncedCount, errorsCount, blockedForeignCount };
 }
 
 // Iniciar Listeners de red automáticos

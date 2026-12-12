@@ -1,0 +1,27 @@
+{
+  "compilerOptions": {
+    "target": "ES2020",
+    "module": "CommonJS",
+    "moduleResolution": "node",
+    "esModuleInterop": true,
+    "strict": true,
+    "skipLibCheck": true,
+    "outDir": ".tmp-tests",
+    "rootDir": "."
+  },
+  "include": [
+    "tests/**/*.ts",
+    "src/lib/auth-session.ts",
+    "src/lib/server-auth.ts",
+    "src/lib/dashboard-metrics.ts",
+    "src/lib/territory-data.ts",
+    "src/lib/voter-metadata.ts",
+    "src/lib/formatters.ts",
+    "src/lib/doc-uniqueness.ts",
+    "src/lib/offline-sync.ts",
+    "src/app/api/voters/route.ts",
+    "src/app/api/users/route.ts",
+    "src/app/api/dashboard/summary/route.ts",
+    "src/types/index.ts"
+  ]
+}

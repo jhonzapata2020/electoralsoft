@@ -12,12 +12,18 @@ export interface SessionPayload {
   exp: number;
 }
 
-function getSigningSecret(): string {
-  return (
-    process.env.AUTH_SESSION_SECRET ||
-    process.env.SUPABASE_SERVICE_ROLE_KEY ||
-    'psp_electoral_fallback_dev_secret'
-  );
+/**
+ * Obtiene el secreto de firma HMAC exclusivamente desde AUTH_SESSION_SECRET (>= 32 caracteres).
+ * Falla de forma segura si falta o es débil (nunca usa secretos predecibles ni reutiliza SUPABASE_SERVICE_ROLE_KEY).
+ */
+export function getSigningSecret(): string {
+  const secret = process.env.AUTH_SESSION_SECRET;
+  if (!secret || secret.trim().length < 32) {
+    throw new Error(
+      'Falta configuración de seguridad obligatoria: AUTH_SESSION_SECRET debe tener al menos 32 caracteres.'
+    );
+  }
+  return secret;
 }
 
 /**
@@ -53,8 +59,15 @@ export function verifySessionToken(token?: string | null): SessionPayload | null
   const [encoded, sig] = token.split('.');
   if (!encoded || !sig) return null;
 
+  let secret: string;
+  try {
+    secret = getSigningSecret();
+  } catch {
+    return null;
+  }
+
   const expectedSig = crypto
-    .createHmac('sha256', getSigningSecret())
+    .createHmac('sha256', secret)
     .update(encoded)
     .digest('base64url');
 
@@ -73,13 +86,38 @@ export function verifySessionToken(token?: string | null): SessionPayload | null
   }
 }
 
+function extractCookieValue(cookieHeader: string | null | undefined, name: string): string | null {
+  if (!cookieHeader) return null;
+  const parts = cookieHeader.split(';');
+  for (const part of parts) {
+    const trimmed = part.trim();
+    if (!trimmed) continue;
+    const eqIdx = trimmed.indexOf('=');
+    if (eqIdx === -1) continue;
+    const key = trimmed.slice(0, eqIdx).trim();
+    if (key === name) {
+      return decodeURIComponent(trimmed.slice(eqIdx + 1).trim());
+    }
+  }
+  return null;
+}
+
 /**
  * Lee y verifica la cookie de sesión actual en rutas del servidor (Next.js App Router).
+ * Acepta opcionalmente el objeto Request para validar el header Cookie directamente.
  */
-export function getServerSession(): SessionPayload | null {
-  const cookieStore = cookies();
-  const token = cookieStore.get(SESSION_COOKIE_NAME)?.value;
-  return verifySessionToken(token);
+export async function getServerSession(req?: Request): Promise<SessionPayload | null> {
+  const headerToken = extractCookieValue(req?.headers.get('cookie'), SESSION_COOKIE_NAME);
+  if (headerToken) {
+    return verifySessionToken(headerToken);
+  }
+  try {
+    const cookieStore = await cookies();
+    const token = cookieStore.get(SESSION_COOKIE_NAME)?.value;
+    return verifySessionToken(token);
+  } catch {
+    return null;
+  }
 }
 
 /**

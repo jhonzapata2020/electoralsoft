@@ -1,10 +1,8 @@
 'use client';
 
-import React, { useState, useEffect, useMemo } from 'react';
+import React, { useState, useEffect, useMemo, useCallback } from 'react';
 import { UsuarioSistema, Votante, Rol, NivelEstudio } from '../types';
-import { supabase } from '../lib/supabase';
 import { getCachedTerritory } from '../lib/offline-sync';
-import * as XLSX from 'xlsx';
 import {
   Flame,
   Award,
@@ -55,6 +53,11 @@ import BirthdaysPanel from './BirthdaysPanel';
 import EditSystemUserModal from './EditSystemUserModal';
 import { formatTitleCase } from '../lib/formatters';
 import { getBirthdayStatus } from '../lib/voter-metadata';
+import {
+  OFFICIAL_GENERAL_GOAL,
+  computeDashboardSummary,
+  DashboardSummary,
+} from '../lib/dashboard-metrics';
 
 interface Props {
   currentUser: UsuarioSistema;
@@ -73,8 +76,12 @@ export default function WarRoomDashboard({ currentUser, allVoters, onLogout, onV
   const [editingSystemUser, setEditingSystemUser] = useState<UsuarioSistema | null>(null);
   const [estudioFilter, setEstudioFilter] = useState<string>('todos');
 
-  // Datos en vivo sincronizados con la base de datos
+  // Datos en vivo sincronizados bajo demanda (sin descargar el censo completo en cada carga inicial)
   const [liveVoters, setLiveVoters] = useState<Votante[]>(allVoters);
+  const [fullVotersLoaded, setFullVotersLoaded] = useState(allVoters.length > 0);
+  const [pagedVoters, setPagedVoters] = useState<Votante[]>([]);
+  const [pagedTotal, setPagedTotal] = useState<number>(0);
+  const [loadingPage, setLoadingPage] = useState(false);
   const [isRefreshing, setIsRefreshing] = useState(false);
 
   // Modales
@@ -126,9 +133,10 @@ export default function WarRoomDashboard({ currentUser, allVoters, onLogout, onV
     rol: string;
   } | null>(null);
 
-  // Meta de Victoria para Janier Lloreda en Turbo (Cifra Mágica)
-  const metaMagica = 20000;
-  const territory = getCachedTerritory();
+  // Meta Oficial General de Censo para Janier Lloreda en Turbo
+  const metaMagica = OFFICIAL_GENERAL_GOAL;
+  const territory = useMemo(() => getCachedTerritory(), []);
+  const [serverSummary, setServerSummary] = useState<DashboardSummary | null>(null);
 
   // Vista del Tablero de los 11 Equipos (Gráfico o Tarjetas)
   const [viewMode, setViewMode] = useState<'grafico' | 'tarjetas'>('grafico');
@@ -140,7 +148,7 @@ export default function WarRoomDashboard({ currentUser, allVoters, onLogout, onV
   const loadAllUsers = async () => {
     setLoading(true);
     try {
-      const res = await fetch('/api/users');
+      const res = await fetch('/api/users', { cache: 'no-store' });
       if (res.ok) {
         const data = await res.json();
         setSystemUsers(data as UsuarioSistema[]);
@@ -152,27 +160,109 @@ export default function WarRoomDashboard({ currentUser, allVoters, onLogout, onV
     }
   };
 
+  const fetchSummaryOnly = useCallback(async () => {
+    try {
+      const res = await fetch('/api/dashboard/summary', { cache: 'no-store' });
+      if (res.ok) {
+        const data = (await res.json()) as DashboardSummary;
+        setServerSummary(data);
+      }
+    } catch (err) {
+      console.warn('Error cargando resumen del tablero', err);
+    }
+  }, []);
+
+  const ensureFullVotersLoaded = useCallback(async (force = false): Promise<Votante[]> => {
+    if (fullVotersLoaded && !force && liveVoters.length > 0) {
+      return liveVoters;
+    }
+    try {
+      const res = await fetch('/api/voters', { cache: 'no-store' });
+      if (res.ok) {
+        const data = await res.json();
+        if (Array.isArray(data)) {
+          setLiveVoters(data as Votante[]);
+          setFullVotersLoaded(true);
+          return data as Votante[];
+        }
+      }
+    } catch (err) {
+      console.warn('Error cargando listado autorizado de votantes', err);
+    }
+    return liveVoters;
+  }, [fullVotersLoaded, liveVoters]);
+
+  const fetchPagedVoters = useCallback(async () => {
+    setLoadingPage(true);
+    try {
+      const params = new URLSearchParams({
+        paginated: 'true',
+        page: String(currentPage),
+        limit: String(pageSize),
+      });
+      if (filters.search.trim()) params.set('search', filters.search.trim());
+      if (filters.zona !== 'todas') params.set('zona', filters.zona);
+      if (filters.juntaId !== 'todas') params.set('junta_id', String(filters.juntaId));
+      if (filters.estudio !== 'todos') params.set('estudio', filters.estudio);
+      if (filters.profesion.trim()) params.set('profesion', filters.profesion.trim());
+      if (filters.liderId !== 'todos') params.set('registrado_por', filters.liderId);
+
+      const res = await fetch(`/api/voters?${params.toString()}`, { cache: 'no-store' });
+      if (res.ok) {
+        const data = await res.json();
+        if (data && Array.isArray(data.items)) {
+          setPagedVoters(data.items as Votante[]);
+          setPagedTotal(typeof data.total === 'number' ? data.total : data.items.length);
+        }
+      }
+    } catch (err) {
+      console.warn('Error cargando página del censo', err);
+    } finally {
+      setLoadingPage(false);
+    }
+  }, [currentPage, pageSize, filters]);
+
   const fetchLiveVoters = async () => {
     setIsRefreshing(true);
     try {
-      const res = await fetch('/api/voters');
-      if (res.ok) {
-        const data = await res.json();
-        setLiveVoters(data as Votante[]);
-      }
+      await Promise.all([
+        fetchSummaryOnly(),
+        loadAllUsers(),
+        activeTab === 'censo' ? fetchPagedVoters() : Promise.resolve(),
+        fullVotersLoaded ? ensureFullVotersLoaded(true) : Promise.resolve(),
+      ]);
     } catch (err) {
-      console.warn('Error sincronizando censo en vivo', err);
+      console.warn('Error sincronizando tablero', err);
     } finally {
       setIsRefreshing(false);
     }
   };
 
   useEffect(() => {
+    // Carga inicial ligera: solo agregados de /api/dashboard/summary y estructura de /api/users (sin descargar el censo completo)
     loadAllUsers();
-    fetchLiveVoters();
-    const interval = setInterval(fetchLiveVoters, 12000);
-    return () => clearInterval(interval);
-  }, []);
+    fetchSummaryOnly();
+  }, [fetchSummaryOnly]);
+
+  // Paginación real en servidor cuando el usuario navega o filtra la pestaña Censo
+  useEffect(() => {
+    if (activeTab === 'censo') {
+      fetchPagedVoters();
+    }
+  }, [activeTab, fetchPagedVoters]);
+
+  // Cargar listado bajo demanda solo al abrir Cumpleaños, Reporte PDF, Drilldown o filtros territoriales locales
+  useEffect(() => {
+    const needsFullForLocalFilter =
+      activeTab === 'censo' &&
+      (filters.barrioId !== 'todos' ||
+        filters.corregimientoId !== 'todos' ||
+        filters.veredaId !== 'todas' ||
+        filters.telefono !== 'todos');
+    if (activeTab === 'cumpleanos' || pdfModalOpen || drilldownTarget || needsFullForLocalFilter) {
+      ensureFullVotersLoaded();
+    }
+  }, [activeTab, pdfModalOpen, drilldownTarget, filters, ensureFullVotersLoaded]);
 
   useEffect(() => {
     if (allVoters && allVoters.length > 0) {
@@ -188,6 +278,7 @@ export default function WarRoomDashboard({ currentUser, allVoters, onLogout, onV
   const handleInternalVoterAdded = (v: Votante) => {
     setLiveVoters((prev) => [v, ...prev.filter((item) => item.documento !== v.documento)]);
     onVoterAdded(v);
+    fetchSummaryOnly();
   };
 
   const handleDeleteVoter = async (voter: Votante) => {
@@ -204,7 +295,6 @@ export default function WarRoomDashboard({ currentUser, allVoters, onLogout, onV
         body: JSON.stringify({
           id: voter.id,
           documento: voter.documento,
-          requester_rol: currentUser.rol,
         }),
       });
       if (!res.ok) {
@@ -213,6 +303,7 @@ export default function WarRoomDashboard({ currentUser, allVoters, onLogout, onV
         return;
       }
       setLiveVoters((prev) => prev.filter((item) => item.documento !== voter.documento));
+      fetchSummaryOnly();
       if (selectedVoter?.documento === voter.documento) {
         setInspectorOpen(false);
         setSelectedVoter(null);
@@ -222,93 +313,43 @@ export default function WarRoomDashboard({ currentUser, allVoters, onLogout, onV
     }
   };
 
-  // Métricas en tiempo real con datos de base de datos
-  const totalVotos = liveVoters.length;
-  const porcentajeVictoria = Math.min(100, Math.round((totalVotos / metaMagica) * 100));
-  const votosUrbanos = liveVoters.filter((v) => v.zona === 'urbano').length;
-  const votosRurales = liveVoters.filter((v) => v.zona === 'rural').length;
+  // Motor único de métricas consistentes (tarjetas, gráficas, pestañas y exportaciones)
+  const localSummary = useMemo(
+    () => computeDashboardSummary(liveVoters, systemUsers, territory),
+    [liveVoters, systemUsers, territory]
+  );
 
-  // Estadísticas de las 11 Juntas Directivas y 11 Equipos Operativos (Janier Lloreda)
-  const juntasStats = territory.juntas.slice(0, 11).map((j: any) => {
-    const votos = liveVoters.filter((v) => Number(v.junta_directiva_id) === Number(j.id)).length;
-    const lideresJD = systemUsers.filter(
-      (u) => Number(u.junta_directiva_id) === Number(j.id) && u.rol === 'lider_junta_directiva'
-    ).length;
-    const metaLideres = 20; // 20 líderes por junta directiva
-    const metaVotos = 500;  // 20 líderes * 25 votantes
-    const pct = Math.min(100, Math.round((votos / metaVotos) * 100));
-    return {
-      ...j,
-      nombreCorte: `JD ${j.id}`,
-      nombreCompleto: `Junta Directiva ${j.id}`,
-      votos,
-      lideresJD,
-      lideresTotal: lideresJD,
-      metaLideres,
-      metaVotos,
-      pct,
-      status: pct >= 80 ? 'verde' : pct >= 40 ? 'amarillo' : 'rojo',
-    };
-  });
+  // Si aún no llega el censo completo pero el resumen del servidor ya respondió, usarlo para las tarjetas
+  const summary = liveVoters.length > 0 || !serverSummary ? localSummary : serverSummary;
 
-  const equiposStats = territory.juntas.slice(0, 11).map((j: any) => {
-    const votos = liveVoters.filter((v) => Number(v.junta_directiva_id) === Number(j.id)).length;
-    // Los 20 líderes de junta directiva están incluidos automáticamente
-    const lideresJD = systemUsers.filter(
-      (u) => Number(u.junta_directiva_id) === Number(j.id) && u.rol === 'lider_junta_directiva'
-    ).length;
-    // Líderes operativos adicionales (meta 40)
-    const lideresOp = systemUsers.filter(
-      (u) => Number(u.junta_directiva_id) === Number(j.id) &&
-        (u.rol === 'lider_equipo_operativo' || u.rol === 'lider_barrial')
-    ).length;
-    const totalLideres = lideresJD + lideresOp;
-    const metaLideres = 60; // 20 JD (automáticos) + 40 operativos
-    const metaVotos = 1500; // 60 líderes * 25 votantes
-    const pct = Math.min(100, Math.round((votos / metaVotos) * 100));
-    return {
-      ...j,
-      nombreCorte: `Eq. ${j.id}`,
-      nombreCompleto: `Equipo Operativo ${j.id}`,
-      votos,
-      lideresJD,
-      lideresOp,
-      lideresTotal: totalLideres,
-      metaLideres,
-      metaVotos,
-      pct,
-      status: pct >= 80 ? 'verde' : pct >= 40 ? 'amarillo' : 'rojo',
-    };
-  });
-
-  // Estadísticas detalladas de los 40 Barrios de Turbo (Recuperación Territorial)
-  const barrioStats = (territory.barrios || []).map((b: any) => {
-    const votos = liveVoters.filter(
-      (v) =>
-        Number(v.barrio_id) === Number(b.id) ||
-        (v.barrio_nombre && v.barrio_nombre.toLowerCase() === b.nombre.toLowerCase())
-    ).length;
-    const junta = territory.juntas.find((j: any) => Number(j.id) === Number(b.junta_directiva_id));
-    return {
-      ...b,
-      votos,
-      juntaNombre: junta?.nombre || `Equipo Operativo #${b.junta_directiva_id}`,
-    };
-  });
+  const totalVotos = summary.totalVotantes;
+  const porcentajeDisplay = summary.porcentajeMeta.display;
+  const porcentajeBarra = summary.porcentajeMeta.barPercent;
+  const votosUrbanos = summary.urbanos;
+  const votosRurales = summary.rurales;
+  const juntasStats = summary.juntas;
+  const equiposStats = summary.equipos;
+  const barrioStats = summary.barrios;
 
   // Top barrios con más votantes (Fuerza)
-  const topBarrios = [...barrioStats].sort((a: any, b: any) => b.votos - a.votos);
+  const topBarrios = useMemo(
+    () => [...barrioStats].sort((a, b) => b.votos - a.votos),
+    [barrioStats]
+  );
 
   // Barrios por reforzar (los que tienen menor votación)
-  const barriosPorReforzar = [...barrioStats].sort((a: any, b: any) => a.votos - b.votos);
+  const barriosPorReforzar = useMemo(
+    () => [...barrioStats].sort((a, b) => a.votos - b.votos),
+    [barrioStats]
+  );
 
   // Barrio líder actual (si no hay votos aún, mostrar aviso limpio)
-  const barrioLider = topBarrios.length > 0 && topBarrios[0].votos > 0
-    ? topBarrios[0]
+  const barrioLider = summary.barrioLider.votos > 0
+    ? summary.barrioLider
     : { nombre: 'En proceso de censo', votos: 0 };
 
   // Cantidad de barrios que ya tienen votantes reales
-  const barriosConVotos = barrioStats.filter((b: any) => b.votos > 0).length;
+  const barriosConVotos = summary.barriosConVotos;
 
   // Datos para la gráfica central según el filtro seleccionado
   const chartItems = chartFilter === 'top_barrios'
@@ -400,7 +441,7 @@ export default function WarRoomDashboard({ currentUser, allVoters, onLogout, onV
       profesion: newProfesion.trim() ? formatTitleCase(newProfesion) : null,
       rol: newRol,
       zona: 'urbano',
-      junta_directiva_id: ['secretaria', 'lider_junta_directiva', 'lider_equipo_operativo'].includes(newRol) ? Number(newJuntaId) : null,
+      junta_directiva_id: ['secretaria', 'lider_junta_directiva', 'lider_equipo_operativo', 'lider_barrial'].includes(newRol) ? Number(newJuntaId) : null,
       lider_inmediato_id: currentUser.id,
       meta_minima: newRol === 'secretaria' ? 500 : 1000,
       is_active: true,
@@ -462,7 +503,6 @@ export default function WarRoomDashboard({ currentUser, allVoters, onLogout, onV
         body: JSON.stringify({
           id: user.id,
           is_active: newStatus,
-          requester_rol: currentUser.rol,
         }),
       });
 
@@ -492,12 +532,36 @@ ${typeof window !== 'undefined' ? window.location.origin : 'https://electoralsof
     return `https://api.whatsapp.com/send?phone=${telWithCode}&text=${encodeURIComponent(text)}`;
   };
 
-  const exportToExcel = () => {
+  const exportToExcel = async () => {
+    const votersToExport = await ensureFullVotersLoaded();
     const usersMap = new Map(systemUsers.map((u) => [u.id, u]));
     const barriosMap = new Map(territory.barrios.map((b: any) => [Number(b.id), b.nombre]));
     const veredasMap = new Map(territory.veredas.map((ver: any) => [Number(ver.id), ver.nombre]));
 
-    const exportData = liveVoters.map((v, idx) => {
+    const headers = [
+      '#',
+      'Cédula',
+      'Nombre Completo',
+      'Teléfono',
+      'Nivel Estudio',
+      'Profesión / Oficio',
+      'Fecha Nacimiento',
+      'Zona',
+      'Barrio / Vereda',
+      'Junta Directiva',
+      'Registrado Por',
+      'Rol Registrador',
+      'Fecha Registro',
+    ];
+
+    const escapeCsvCell = (val: unknown) => {
+      const str = String(val ?? '');
+      // Prevenir inyección de fórmulas en Excel (CSV formula injection)
+      const safeStr = /^[=+\-@\t\r]/.test(str) ? `'${str}` : str;
+      return `"${safeStr.replace(/"/g, '""')}"`;
+    };
+
+    const rows = votersToExport.map((v, idx) => {
       const regUser = v.registrado_por ? usersMap.get(v.registrado_por) : undefined;
       const barrioReal =
         v.barrio_nombre ||
@@ -506,29 +570,36 @@ ${typeof window !== 'undefined' ? window.location.origin : 'https://electoralsof
         (v.vereda_id ? veredasMap.get(Number(v.vereda_id)) || `Vereda ${v.vereda_id}` : '') ||
         'N/A';
 
-      return {
-        '#': idx + 1,
-        'Cédula': v.documento,
-        'Nombre Completo': formatTitleCase(v.nombre_completo),
-        'Teléfono': v.telefono,
-        'Nivel Estudio': v.estudio_realizado,
-        'Profesión / Oficio': v.profesion ? formatTitleCase(v.profesion) : 'N/A',
-        'Fecha Nacimiento': v.fecha_nacimiento || 'N/A',
-        'Zona': v.zona,
-        'Barrio / Vereda': barrioReal,
-        'Junta Directiva': v.junta_directiva_id ? `Junta #${v.junta_directiva_id}` : 'Rural',
-        'Registrado Por': regUser
-          ? formatTitleCase(regUser.nombre_completo)
-          : v.registrador_nombre || 'N/A',
-        'Rol Registrador': regUser ? regUser.rol.replace(/_/g, ' ') : 'N/A',
-        'Fecha Registro': v.created_at ? new Date(v.created_at).toLocaleString('es-CO') : 'N/A',
-      };
+      return [
+        idx + 1,
+        v.documento,
+        formatTitleCase(v.nombre_completo),
+        v.telefono,
+        v.estudio_realizado,
+        v.profesion ? formatTitleCase(v.profesion) : 'N/A',
+        v.fecha_nacimiento || 'N/A',
+        v.zona,
+        barrioReal,
+        v.junta_directiva_id ? `Junta #${v.junta_directiva_id}` : 'Rural',
+        regUser ? formatTitleCase(regUser.nombre_completo) : v.registrador_nombre || 'N/A',
+        regUser ? regUser.rol.replace(/_/g, ' ') : 'N/A',
+        v.created_at ? new Date(v.created_at).toLocaleString('es-CO') : 'N/A',
+      ]
+        .map(escapeCsvCell)
+        .join(',');
     });
 
-    const worksheet = XLSX.utils.json_to_sheet(exportData);
-    const workbook = XLSX.utils.book_new();
-    XLSX.utils.book_append_sheet(workbook, worksheet, 'Censo_Janier_Lloreda');
-    XLSX.writeFile(workbook, `Censo_Electoral_Janier_Lloreda_Turbo_${new Date().toISOString().slice(0, 10)}.xlsx`);
+    // UTF-8 BOM para que Excel abra acentos y ñ correctamente sin dependencias vulnerables
+    const csvContent = '\uFEFF' + [headers.map(escapeCsvCell).join(','), ...rows].join('\r\n');
+    const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = `Censo_Electoral_Janier_Lloreda_Turbo_${new Date().toISOString().slice(0, 10)}.csv`;
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+    URL.revokeObjectURL(url);
   };
 
   return (
@@ -719,20 +790,36 @@ ${typeof window !== 'undefined' ? window.location.origin : 'https://electoralsof
                     Censo Registrado
                   </span>
                   <span className="text-[10px] font-black bg-[#0284C7] text-white px-2 py-0.5 rounded-md shadow-xs">
-                    META 20.000
+                    META {metaMagica.toLocaleString('es-CO')}
                   </span>
                 </div>
                 <div className="text-2xl sm:text-3xl font-black text-slate-950 mt-1">
-                  {totalVotos.toLocaleString()}{' '}
+                  {totalVotos.toLocaleString('es-CO')}{' '}
                   <span className="text-xs font-bold text-[#0369A1]">
-                    simpatizantes ({porcentajeVictoria}%)
+                    simpatizantes ({porcentajeDisplay})
                   </span>
                 </div>
+                <div className="w-full h-1.5 bg-white/80 rounded-full overflow-hidden mt-2 border border-[#38BDF8]/40">
+                  <div
+                    className="h-full bg-[#0284C7] transition-all duration-300"
+                    style={{ width: `${porcentajeBarra}%` }}
+                  />
+                </div>
               </div>
-              <div className="text-xs text-[#0369A1] font-bold pt-2 border-t border-[#38BDF8]/40 mt-2.5 flex items-center justify-between">
-                <span>Urbana: <strong>{votosUrbanos}</strong></span>
-                <span>•</span>
-                <span>Corregimientos: <strong>{votosRurales}</strong></span>
+              <div className="text-xs text-[#0369A1] font-bold pt-2 border-t border-[#38BDF8]/40 mt-2.5 space-y-1">
+                <div className="flex items-center justify-between">
+                  <span>Urbana: <strong>{votosUrbanos.toLocaleString('es-CO')}</strong></span>
+                  <span>•</span>
+                  <span>Corregimientos: <strong>{votosRurales.toLocaleString('es-CO')}</strong></span>
+                </div>
+                {(summary.sinBarrioAsignado > 0 || summary.sinJuntaUrbanaAsignada > 0) && (
+                  <div className="text-[10px] text-amber-800 bg-amber-100/80 border border-amber-300/70 rounded-md px-2 py-0.5 flex items-center justify-between">
+                    <span>Sin barrio/vereda: <strong>{summary.sinBarrioAsignado}</strong></span>
+                    {summary.sinJuntaUrbanaAsignada > 0 && (
+                      <span>Sin junta: <strong>{summary.sinJuntaUrbanaAsignada}</strong></span>
+                    )}
+                  </div>
+                )}
               </div>
             </div>
 
@@ -843,7 +930,7 @@ ${typeof window !== 'undefined' ? window.location.origin : 'https://electoralsof
                 : 'border-transparent hover:text-slate-800'
             }`}
           >
-            Censo de Votantes ({allVoters.length})
+            Censo de Votantes ({totalVotos.toLocaleString('es-CO')})
           </button>
           <button
             onClick={() => setActiveTab('cumpleanos')}
@@ -1104,7 +1191,48 @@ ${typeof window !== 'undefined' ? window.location.origin : 'https://electoralsof
             {/* ================================================================= */}
             <div className="lg:col-span-4 min-w-0 max-w-full space-y-3">
               
-              {/* Caja 1: Top Barrios con Más Votantes (Verde #3FBC24) */}
+              {/* Caja 1: Estructura de Usuarios por Rol (Separada del Censo de Simpatizantes) */}
+              <div className="bg-white border border-slate-200 rounded-xl p-4 shadow-sm space-y-2.5">
+                <div className="flex items-center justify-between border-b border-slate-100 pb-2">
+                  <div>
+                    <span className="text-xs font-bold text-slate-800 block">
+                      Estructura de Usuarios por Rol
+                    </span>
+                    <span className="text-[10px] text-slate-500 font-medium">
+                      Cuentas de campaña (no se suman al censo)
+                    </span>
+                  </div>
+                  <span className="text-[10px] font-black text-[#001E72] bg-blue-50 px-2 py-0.5 rounded border border-blue-200">
+                    {summary.usuariosActivos}/{summary.totalUsuariosEstructura} activos
+                  </span>
+                </div>
+
+                <div className="grid grid-cols-2 gap-1.5">
+                  {summary.estructuraPorRol.map((item) => (
+                    <div
+                      key={item.rol}
+                      className="flex items-center justify-between bg-slate-50 border border-slate-200/70 rounded-lg px-2 py-1.5"
+                    >
+                      <span className="text-[10px] font-semibold text-slate-700 truncate pr-1" title={item.label}>
+                        {item.label}
+                      </span>
+                      <span className="text-[11px] font-black text-[#001E72] font-mono shrink-0">
+                        {item.total}
+                      </span>
+                    </div>
+                  ))}
+                </div>
+
+                <div className="text-[10px] text-slate-600 bg-amber-50/80 border border-amber-200 rounded-lg px-2.5 py-2 leading-snug">
+                  <strong className="text-amber-900">Conciliación de Metas:</strong> Meta general:{' '}
+                  <strong>{summary.reconciliacionMetas.metaGeneral.toLocaleString('es-CO')}</strong>.
+                  Las 11 Juntas suman <strong>{summary.reconciliacionMetas.metaJuntasTotal.toLocaleString('es-CO')}</strong> y los 11 Equipos Operativos (que incluyen JD) suman{' '}
+                  <strong>{summary.reconciliacionMetas.metaEquiposTotal.toLocaleString('es-CO')}</strong>.
+                  Quedan <strong>{summary.reconciliacionMetas.brechaSinDistribuir.toLocaleString('es-CO')}</strong> pendientes de regla de distribución por grupo/corregimientos.
+                </div>
+              </div>
+
+              {/* Caja 2: Top Barrios con Más Votantes (Verde #3FBC24) */}
               <div className="bg-white border border-slate-200 rounded-xl p-4 shadow-sm space-y-3">
                 <div className="flex items-center justify-between border-b border-slate-100 pb-2">
                   <span className="text-xs font-bold text-slate-800">
@@ -1458,13 +1586,22 @@ ${typeof window !== 'undefined' ? window.location.origin : 'https://electoralsof
             return true;
           });
 
-          // Paginación
-          const totalMatches = filteredVoters.length;
+          // Paginación real en servidor (/api/voters?paginated=true) cuando no hay filtros solo-locales activos
+          const hasLocalOnlyFilters =
+            filters.barrioId !== 'todos' ||
+            filters.corregimientoId !== 'todos' ||
+            filters.veredaId !== 'todas' ||
+            filters.telefono !== 'todos';
+
+          const useServerPagination = !hasLocalOnlyFilters;
+          const totalMatches = useServerPagination ? pagedTotal : filteredVoters.length;
           const totalPages = Math.max(1, Math.ceil(totalMatches / pageSize));
           const safeCurrentPage = Math.min(currentPage, totalPages);
           const startIndex = (safeCurrentPage - 1) * pageSize;
           const endIndex = Math.min(startIndex + pageSize, totalMatches);
-          const paginatedVoters = filteredVoters.slice(startIndex, endIndex);
+          const paginatedVoters = useServerPagination
+            ? pagedVoters
+            : filteredVoters.slice(startIndex, endIndex);
 
           // Pastillas de Filtros Activos con opción de quitar uno a uno
           const activeFilterPills: { key: string; label: string; onClear: () => void }[] = [];
@@ -1552,7 +1689,8 @@ ${typeof window !== 'undefined' ? window.location.origin : 'https://electoralsof
                     <Users className="w-5 h-5 text-[#0080FF]" /> Censo y Banco de Hojas de Vida
                   </h3>
                   <p className="text-xs text-slate-500 font-medium">
-                    {liveVoters.length} simpatizantes registrados en Turbo • {profCount} profesionales con hoja de vida
+                    {totalVotos.toLocaleString('es-CO')} simpatizantes registrados en Turbo •{' '}
+                    {loadingPage ? 'Cargando página...' : `Mostrando ${paginatedVoters.length} de ${totalMatches.toLocaleString('es-CO')}`}
                   </p>
                 </div>
 
@@ -1590,8 +1728,8 @@ ${typeof window !== 'undefined' ? window.location.origin : 'https://electoralsof
                   setFilters(newFilters);
                   setCurrentPage(1);
                 }}
-                totalMatches={filteredVoters.length}
-                totalVoters={liveVoters.length}
+                totalMatches={totalMatches}
+                totalVoters={totalVotos}
                 availableProfessions={availableProfessions}
                 systemUsers={systemUsers}
                 territory={territory}
@@ -2217,7 +2355,6 @@ ${typeof window !== 'undefined' ? window.location.origin : 'https://electoralsof
         isOpen={!!editingSystemUser}
         onClose={() => setEditingSystemUser(null)}
         juntas={territory.juntas}
-        requesterRol={currentUser.rol}
         onUserUpdated={(updated) => {
           setSystemUsers((prev) =>
             prev.map((item) => (item.id === updated.id ? { ...item, ...updated } : item))

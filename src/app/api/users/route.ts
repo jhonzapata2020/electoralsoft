@@ -1,9 +1,18 @@
 import { NextResponse } from 'next/server';
 import bcrypt from 'bcryptjs';
-import { formatTitleCase } from '@/lib/formatters';
-import { findExistingDocuments } from '@/lib/doc-uniqueness';
-import { sanitizeUser, getServerSession } from '@/lib/auth-session';
-import { parseVoterMetadata, serializeVoterMetadata } from '@/lib/voter-metadata';
+import { formatTitleCase } from '../../../lib/formatters';
+import { findExistingDocuments, DocumentUniquenessError } from '../../../lib/doc-uniqueness';
+import { sanitizeUser } from '../../../lib/auth-session';
+import { parseVoterMetadata, serializeVoterMetadata } from '../../../lib/voter-metadata';
+import {
+  requireAuthenticatedUser,
+  getServiceHeaders,
+  fetchAllSupabaseRows,
+  isWarRoomRole,
+  canCreateUserWithRole,
+  canModifyUser,
+} from '../../../lib/server-auth';
+import { Rol } from '../../../types';
 
 function mapUserPublic(u: any) {
   const clean = sanitizeUser(u);
@@ -18,52 +27,61 @@ function mapUserPublic(u: any) {
   };
 }
 
-const SUPABASE_URL = process.env.NEXT_PUBLIC_SUPABASE_URL || 'https://ikklyhdpdyyewlcwkwjs.supabase.co';
-const SECRET_KEY = process.env.SUPABASE_SERVICE_ROLE_KEY || process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY || '';
-
-// GET: Obtener usuarios del sistema (todos o filtrados por junta)
+// GET: Obtener usuarios del sistema (autorizado por rol y territorio en servidor)
 export async function GET(req: Request) {
   try {
+    const auth = await requireAuthenticatedUser(req);
+    if (!auth.ok) {
+      return NextResponse.json({ error: auth.error }, { status: auth.status });
+    }
+
+    const { user, config } = auth;
     const { searchParams } = new URL(req.url);
     const juntaId = searchParams.get('junta_id');
     const doc = searchParams.get('doc');
 
+    // Validación puntual de duplicidad sin exponer cédula, nombre ni rol de terceros
     if (doc) {
-      const matches = await findExistingDocuments(SUPABASE_URL, SECRET_KEY, [doc]);
-      return NextResponse.json(matches.length > 0 ? matches[0] : null);
+      const docClean = doc.trim();
+      if (!docClean) return NextResponse.json({ exists: false });
+      const matches = await findExistingDocuments(config.url, config.serviceKey, [docClean]);
+      return NextResponse.json({ exists: matches.length > 0 });
     }
 
-    let endpoint = `${SUPABASE_URL}/rest/v1/usuarios_sistema?select=*&order=created_at.desc`;
-    if (juntaId) {
-      endpoint += `&junta_directiva_id=eq.${encodeURIComponent(juntaId)}`;
+    let endpoint = `${config.url}/rest/v1/usuarios_sistema?select=*&order=created_at.desc`;
+    if (isWarRoomRole(user.rol)) {
+      if (juntaId) {
+        endpoint += `&junta_directiva_id=eq.${encodeURIComponent(juntaId)}`;
+      }
+    } else if (user.rol === 'secretaria') {
+      if (!user.junta_directiva_id) {
+        return NextResponse.json([]);
+      }
+      endpoint += `&junta_directiva_id=eq.${encodeURIComponent(String(user.junta_directiva_id))}`;
+    } else {
+      // Líderes de campo solo pueden consultar su propio usuario
+      endpoint += `&id=eq.${encodeURIComponent(user.id)}`;
     }
 
-    const res = await fetch(endpoint, {
-      method: 'GET',
-      headers: {
-        'apikey': SECRET_KEY,
-        'Authorization': `Bearer ${SECRET_KEY}`,
-        'Content-Type': 'application/json',
-      },
-      cache: 'no-store',
-    });
-
-    if (!res.ok) {
-      const errText = await res.text();
-      return NextResponse.json({ error: errText }, { status: res.status });
-    }
-
-    const data = await res.json();
-    const mapped = (data || []).map((u: any) => mapUserPublic(u));
-    return NextResponse.json(mapped);
+    const rows = await fetchAllSupabaseRows<any>(endpoint, config.serviceKey, 1000);
+    return NextResponse.json(rows.map(mapUserPublic));
   } catch (err: any) {
+    if (err instanceof DocumentUniquenessError) {
+      return NextResponse.json({ error: err.message }, { status: err.status });
+    }
     return NextResponse.json({ error: err.message || 'Error al obtener usuarios' }, { status: 500 });
   }
 }
 
-// POST: Crear nuevo usuario del sistema (Admin, Secretaria, Líder)
+// POST: Crear nuevo usuario del sistema (autorizado en servidor por sesión real)
 export async function POST(req: Request) {
   try {
+    const auth = await requireAuthenticatedUser(req);
+    if (!auth.ok) {
+      return NextResponse.json({ error: auth.error }, { status: auth.status });
+    }
+
+    const { user: actor, config } = auth;
     const body = await req.json();
     const {
       documento,
@@ -86,6 +104,13 @@ export async function POST(req: Request) {
     const docClean = (documento || '').toString().trim();
     const nombreClean = formatTitleCase((nombre_completo || '').toString());
     const telClean = (telefono || '').toString().trim();
+    const targetRol: Rol = rol || 'lider_equipo_operativo';
+    const targetJuntaId =
+      actor.rol === 'secretaria'
+        ? actor.junta_directiva_id || null
+        : junta_directiva_id
+        ? Number(junta_directiva_id)
+        : null;
 
     if (!docClean || !nombreClean || !telClean) {
       return NextResponse.json(
@@ -94,26 +119,20 @@ export async function POST(req: Request) {
       );
     }
 
-    // BLINDAJE INSTITUCIONAL: Nadie puede auto-asignarse o crear Gerente General salvo la campaña de Janier
-    if (rol === 'gerente_general' && docClean !== '1001' && docClean !== '1078577718') {
+    const perm = canCreateUserWithRole(actor, targetRol, targetJuntaId);
+    if (!perm.allowed) {
+      return NextResponse.json({ error: perm.reason }, { status: 403 });
+    }
+
+    // UNICIDAD GLOBAL DE CÉDULA (sin exponer datos personales de terceros)
+    const existingMatches = await findExistingDocuments(config.url, config.serviceKey, [docClean]);
+    if (existingMatches.length > 0) {
       return NextResponse.json(
-        { error: 'Acceso Denegado: El rol de Gerente General está reservado exclusivamente para Janier Lloreda Valencia.' },
-        { status: 403 }
+        { error: 'Esta cédula ya se encuentra registrada en el sistema. No se permite duplicidad.' },
+        { status: 409 }
       );
     }
 
-    // UNICIDAD GLOBAL DE CÉDULA: No permitir registrar la misma cédula en ningún rol ni si ya está en votantes
-    const existingMatches = await findExistingDocuments(SUPABASE_URL, SECRET_KEY, [docClean]);
-    if (existingMatches.length > 0) {
-      const conflict = existingMatches[0];
-      const msg =
-        conflict.source === 'usuario'
-          ? `La cédula ${docClean} ya está registrada con el rol ${conflict.rol ? conflict.rol.replace(/_/g, ' ') : 'de usuario'} (${formatTitleCase(conflict.nombre_completo)}). Solo se permite una vez por cédula en cualquier rol.`
-          : `La cédula ${docClean} ya está registrada en el censo de votantes (${formatTitleCase(conflict.nombre_completo)}). No se permite duplicidad de cédula.`;
-      return NextResponse.json({ error: msg }, { status: 409 });
-    }
-
-    // Extraer contraseña enviada (`password` explícito o `pwd:...` legado) y encriptarla con bcrypt
     let rawPassword = docClean;
     let cleanCorreo: string | null = null;
     if (typeof password === 'string' && password.trim()) {
@@ -142,24 +161,19 @@ export async function POST(req: Request) {
       telefono: telClean,
       correo: serializedMeta,
       password_hash: passwordHash,
-      rol: rol || 'lider_equipo_operativo',
+      rol: targetRol,
       zona: zona || 'urbano',
-      junta_directiva_id: junta_directiva_id ? Number(junta_directiva_id) : null,
+      junta_directiva_id: targetJuntaId,
       barrio_id: barrio_id ? Number(barrio_id) : null,
-      lider_inmediato_id: lider_inmediato_id || null,
-      meta_minima: meta_minima || (rol === 'secretaria' ? 500 : 1000),
+      lider_inmediato_id: lider_inmediato_id || actor.id,
+      meta_minima: meta_minima || (targetRol === 'secretaria' ? 500 : 1000),
       is_active: is_active !== undefined ? is_active : true,
     };
 
-    const endpoint = `${SUPABASE_URL}/rest/v1/usuarios_sistema`;
+    const endpoint = `${config.url}/rest/v1/usuarios_sistema`;
     const res = await fetch(endpoint, {
       method: 'POST',
-      headers: {
-        'apikey': SECRET_KEY,
-        'Authorization': `Bearer ${SECRET_KEY}`,
-        'Content-Type': 'application/json',
-        'Prefer': 'return=representation',
-      },
+      headers: getServiceHeaders(config.serviceKey, { Prefer: 'return=representation' }),
       body: JSON.stringify([payload]),
     });
 
@@ -171,20 +185,29 @@ export async function POST(req: Request) {
           { status: 409 }
         );
       }
-      return NextResponse.json({ error: errText }, { status: res.status });
+      return NextResponse.json({ error: 'Error creando usuario.' }, { status: res.status });
     }
 
     const data = await res.json();
     const createdUser = Array.isArray(data) ? data[0] : data;
     return NextResponse.json(mapUserPublic(createdUser), { status: 201 });
   } catch (err: any) {
+    if (err instanceof DocumentUniquenessError) {
+      return NextResponse.json({ error: err.message }, { status: err.status });
+    }
     return NextResponse.json({ error: err.message || 'Error al crear usuario' }, { status: 500 });
   }
 }
 
-// PATCH: Actualizar usuario (estado is_active, telefono, nombre_completo, documento, rol, junta, password)
+// PATCH: Actualizar usuario (autorizado exclusivamente por sesión real en servidor; nunca requester_rol)
 export async function PATCH(req: Request) {
   try {
+    const auth = await requireAuthenticatedUser(req);
+    if (!auth.ok) {
+      return NextResponse.json({ error: auth.error }, { status: auth.status });
+    }
+
+    const { user: actor, config } = auth;
     const body = await req.json();
     const {
       id,
@@ -198,47 +221,35 @@ export async function PATCH(req: Request) {
       profesion,
       fecha_nacimiento,
       estudio_realizado,
-      requester_rol,
     } = body;
 
     if (!id) {
       return NextResponse.json({ error: 'ID de usuario es requerido.' }, { status: 400 });
     }
 
-    const session = getServerSession();
-    const effectiveRol = session?.rol || requester_rol;
-
-    // Verificar usuario destino para proteger al Gerente General (Superadmin)
     const targetRes = await fetch(
-      `${SUPABASE_URL}/rest/v1/usuarios_sistema?id=eq.${encodeURIComponent(id)}&select=id,rol,documento&limit=1`,
-      {
-        method: 'GET',
-        headers: {
-          apikey: SECRET_KEY,
-          Authorization: `Bearer ${SECRET_KEY}`,
-          'Content-Type': 'application/json',
-        },
-        cache: 'no-store',
-      }
+      `${config.url}/rest/v1/usuarios_sistema?id=eq.${encodeURIComponent(id)}&select=id,rol,documento,junta_directiva_id&limit=1`,
+      { method: 'GET', headers: getServiceHeaders(config.serviceKey), cache: 'no-store' }
     );
 
-    if (targetRes.ok) {
-      const targetList = await targetRes.json();
-      const targetUser = Array.isArray(targetList) && targetList.length > 0 ? targetList[0] : null;
-      if (targetUser && targetUser.rol === 'gerente_general') {
-        if (is_active === false) {
-          return NextResponse.json(
-            { error: 'Acceso Denegado: Ningún usuario puede dar de baja al Gerente General.' },
-            { status: 403 }
-          );
-        }
-        if (effectiveRol !== 'gerente_general') {
-          return NextResponse.json(
-            { error: 'Acceso Denegado: La Secretaria General y otros roles no pueden modificar al Gerente General.' },
-            { status: 403 }
-          );
-        }
-      }
+    if (!targetRes.ok) {
+      return NextResponse.json({ error: 'Error consultando usuario destino.' }, { status: 500 });
+    }
+    const targetList = await targetRes.json();
+    const targetUser = Array.isArray(targetList) && targetList.length > 0 ? targetList[0] : null;
+    if (!targetUser) {
+      return NextResponse.json({ error: 'Usuario no encontrado.' }, { status: 404 });
+    }
+
+    const perm = canModifyUser(actor, targetUser, {
+      is_active,
+      documento,
+      rol,
+      junta_directiva_id,
+      password,
+    });
+    if (!perm.allowed) {
+      return NextResponse.json({ error: perm.reason }, { status: 403 });
     }
 
     const updatePayload: any = {};
@@ -253,58 +264,43 @@ export async function PATCH(req: Request) {
       });
     }
 
-    // Cambio de documento / rol / junta / contraseña reservado al Gerente General
-    if (documento !== undefined || rol !== undefined || junta_directiva_id !== undefined || password) {
-      if (effectiveRol !== 'gerente_general') {
+    if (documento !== undefined) {
+      const docClean = String(documento).trim();
+      if (!docClean) {
+        return NextResponse.json({ error: 'El número de documento no puede estar vacío.' }, { status: 400 });
+      }
+      const conflicts = await findExistingDocuments(config.url, config.serviceKey, [docClean]);
+      const realConflict = conflicts.find((c) => c.source === 'votante' || c.id !== id);
+      if (realConflict) {
         return NextResponse.json(
-          { error: 'Permiso denegado: Solo el Gerente General puede editar cédula, rol o credenciales.' },
-          { status: 403 }
+          {
+            error:
+              realConflict.source === 'usuario'
+                ? `La cédula ${docClean} ya pertenece a otro usuario (${formatTitleCase(realConflict.nombre_completo)}).`
+                : `La cédula ${docClean} ya está registrada en el censo de votantes (${formatTitleCase(realConflict.nombre_completo)}).`,
+          },
+          { status: 409 }
         );
       }
-
-      if (documento !== undefined) {
-        const docClean = String(documento).trim();
-        if (!docClean) {
-          return NextResponse.json({ error: 'El número de documento no puede estar vacío.' }, { status: 400 });
-        }
-        const conflicts = await findExistingDocuments(SUPABASE_URL, SECRET_KEY, [docClean]);
-        const realConflict = conflicts.find((c) => c.source === 'votante' || c.id !== id);
-        if (realConflict) {
-          return NextResponse.json(
-            {
-              error:
-                realConflict.source === 'usuario'
-                  ? `La cédula ${docClean} ya pertenece a otro usuario (${formatTitleCase(realConflict.nombre_completo)}).`
-                  : `La cédula ${docClean} ya está registrada en el censo de votantes (${formatTitleCase(realConflict.nombre_completo)}).`,
-            },
-            { status: 409 }
-          );
-        }
-        updatePayload.documento = docClean;
-      }
-
-      if (rol !== undefined) {
-        updatePayload.rol = rol;
-      }
-
-      if (junta_directiva_id !== undefined) {
-        updatePayload.junta_directiva_id = junta_directiva_id ? Number(junta_directiva_id) : null;
-      }
-
-      if (typeof password === 'string' && password.trim()) {
-        updatePayload.password_hash = await bcrypt.hash(password.trim(), 10);
-      }
+      updatePayload.documento = docClean;
     }
 
-    const endpoint = `${SUPABASE_URL}/rest/v1/usuarios_sistema?id=eq.${encodeURIComponent(id)}`;
+    if (rol !== undefined) {
+      updatePayload.rol = rol;
+    }
+
+    if (junta_directiva_id !== undefined) {
+      updatePayload.junta_directiva_id = junta_directiva_id ? Number(junta_directiva_id) : null;
+    }
+
+    if (typeof password === 'string' && password.trim()) {
+      updatePayload.password_hash = await bcrypt.hash(password.trim(), 10);
+    }
+
+    const endpoint = `${config.url}/rest/v1/usuarios_sistema?id=eq.${encodeURIComponent(id)}`;
     const res = await fetch(endpoint, {
       method: 'PATCH',
-      headers: {
-        'apikey': SECRET_KEY,
-        'Authorization': `Bearer ${SECRET_KEY}`,
-        'Content-Type': 'application/json',
-        'Prefer': 'return=representation',
-      },
+      headers: getServiceHeaders(config.serviceKey, { Prefer: 'return=representation' }),
       body: JSON.stringify(updatePayload),
     });
 
@@ -316,13 +312,16 @@ export async function PATCH(req: Request) {
           { status: 409 }
         );
       }
-      return NextResponse.json({ error: errText }, { status: res.status });
+      return NextResponse.json({ error: 'Error al actualizar usuario.' }, { status: res.status });
     }
 
     const data = await res.json();
     const updatedUser = Array.isArray(data) ? data[0] : data;
     return NextResponse.json(mapUserPublic(updatedUser));
   } catch (err: any) {
+    if (err instanceof DocumentUniquenessError) {
+      return NextResponse.json({ error: err.message }, { status: err.status });
+    }
     return NextResponse.json({ error: err.message || 'Error al actualizar usuario' }, { status: 500 });
   }
 }

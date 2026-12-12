@@ -6,12 +6,20 @@ import {
   sanitizeUser,
   getSessionCookieOptions,
 } from '@/lib/auth-session';
-
-const SUPABASE_URL = process.env.NEXT_PUBLIC_SUPABASE_URL || 'https://ikklyhdpdyyewlcwkwjs.supabase.co';
-const SERVICE_KEY = process.env.SUPABASE_SERVICE_ROLE_KEY || '';
+import { getSupabaseServerConfig, getServiceHeaders } from '@/lib/server-auth';
 
 export async function POST(req: Request) {
   try {
+    let config;
+    try {
+      config = getSupabaseServerConfig();
+    } catch {
+      return NextResponse.json(
+        { error: 'Configuración de servidor incompleta.' },
+        { status: 500 }
+      );
+    }
+
     const { documento, password } = await req.json();
 
     const docClean = (documento || '').toString().trim();
@@ -24,22 +32,11 @@ export async function POST(req: Request) {
       );
     }
 
-    if (!SERVICE_KEY) {
-      return NextResponse.json(
-        { error: 'Configuración de servidor incompleta (SUPABASE_SERVICE_ROLE_KEY).' },
-        { status: 500 }
-      );
-    }
-
-    const endpoint = `${SUPABASE_URL}/rest/v1/usuarios_sistema?documento=eq.${encodeURIComponent(docClean)}&is_active=eq.true&select=*`;
+    const endpoint = `${config.url}/rest/v1/usuarios_sistema?documento=eq.${encodeURIComponent(docClean)}&is_active=eq.true&select=*`;
 
     const res = await fetch(endpoint, {
       method: 'GET',
-      headers: {
-        apikey: SERVICE_KEY,
-        Authorization: `Bearer ${SERVICE_KEY}`,
-        'Content-Type': 'application/json',
-      },
+      headers: getServiceHeaders(config.serviceKey),
       cache: 'no-store',
     });
 
@@ -90,8 +87,7 @@ export async function POST(req: Request) {
 
     response.cookies.set(SESSION_COOKIE_NAME, token, getSessionCookieOptions());
     return response;
-  } catch (err: any) {
-    console.error('Login API error', err);
+  } catch {
     return NextResponse.json(
       { error: 'Error interno del servidor.' },
       { status: 500 }
