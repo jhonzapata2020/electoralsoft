@@ -24,6 +24,7 @@ interface Props {
 
 const DEFAULT_TEMPLATE =
   '¡Feliz cumpleaños {NOMBRE}! 🎂🎉 De parte de Janier Lloreda Valencia y todo el equipo de SOMOS Nuevas Acciones en Turbo, te deseamos un día lleno de bendiciones, salud y éxitos.';
+const TEMPLATE_STORAGE_KEY = 'psp_birthday_template_v1';
 
 export default function BirthdaysPanel({
   voters,
@@ -34,6 +35,7 @@ export default function BirthdaysPanel({
   const [filterMode, setFilterMode] = useState<'hoy' | 'mes' | 'todos' | 'sin_fecha'>('mes');
   const [search, setSearch] = useState('');
   const [template, setTemplate] = useState(DEFAULT_TEMPLATE);
+  const [templateSavedMsg, setTemplateSavedMsg] = useState(false);
   const [greetedToday, setGreetedToday] = useState<string[]>([]);
 
   const todayKey = `psp_cumple_enviados_${new Date().toISOString().slice(0, 10)}`;
@@ -42,10 +44,27 @@ export default function BirthdaysPanel({
     try {
       const saved = localStorage.getItem(todayKey);
       if (saved) setGreetedToday(JSON.parse(saved));
+      const savedTpl = localStorage.getItem(TEMPLATE_STORAGE_KEY);
+      if (savedTpl && savedTpl.trim()) setTemplate(savedTpl);
     } catch {
       // ignorar si localStorage no está disponible
     }
   }, [todayKey]);
+
+  const handleTemplateChange = (value: string) => {
+    setTemplate(value);
+    try {
+      localStorage.setItem(TEMPLATE_STORAGE_KEY, value);
+      setTemplateSavedMsg(true);
+      window.setTimeout(() => setTemplateSavedMsg(false), 1800);
+    } catch {
+      // ignorar
+    }
+  };
+
+  const resetTemplate = () => {
+    handleTemplateChange(DEFAULT_TEMPLATE);
+  };
 
   const markGreeted = (doc: string) => {
     setGreetedToday((prev) => {
@@ -211,22 +230,39 @@ export default function BirthdaysPanel({
       </div>
 
       {/* Plantilla Editable de Mensaje Oficial */}
-      <div className="bg-white border border-slate-200 rounded-2xl p-4 shadow-xs space-y-2">
+      <div className="bg-white border border-slate-200 rounded-2xl p-4 shadow-xs space-y-2.5">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <label className="text-xs font-black uppercase tracking-wider text-[#001E72] flex items-center gap-1.5">
             <Sparkles className="w-4 h-4 text-[#F4BD21]" />
-            <span>Mensaje Oficial de Cumpleaños (Personalizable)</span>
+            <span>Mensaje Oficial de Cumpleaños (Editable)</span>
           </label>
-          <span className="text-[10px] text-slate-500 font-semibold">
-            Usa <code className="bg-slate-100 px-1.5 py-0.5 rounded font-mono text-[#001E72]">{'{NOMBRE}'}</code> para insertar el nombre de cada persona automáticamente.
-          </span>
+          <div className="flex items-center gap-2">
+            {templateSavedMsg && (
+              <span className="text-[10px] font-bold text-[#166534] bg-emerald-50 border border-emerald-200 px-2 py-0.5 rounded-md">
+                Guardado ✓
+              </span>
+            )}
+            <button
+              type="button"
+              onClick={resetTemplate}
+              className="text-[10px] font-bold text-slate-600 hover:text-[#001E72] bg-slate-100 hover:bg-slate-200 px-2 py-1 rounded-lg transition"
+            >
+              Restaurar mensaje oficial
+            </button>
+          </div>
         </div>
         <textarea
-          rows={2}
+          rows={3}
           value={template}
-          onChange={(e) => setTemplate(e.target.value)}
+          onChange={(e) => handleTemplateChange(e.target.value)}
+          placeholder="Escribe aquí tu mensaje personalizado de cumpleaños..."
           className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 text-xs text-slate-900 font-semibold focus:bg-white focus:border-[#0080FF] focus:outline-none"
         />
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-1 text-[10px] text-slate-500">
+          <span>
+            Usa <code className="bg-slate-100 px-1.5 py-0.5 rounded font-mono text-[#001E72]">{'{NOMBRE}'}</code> para insertar automáticamente el nombre de cada persona. Tu mensaje personalizado se guarda automáticamente.
+          </span>
+        </div>
       </div>
 
       {/* Buscador y Lista */}

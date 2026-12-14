@@ -64,6 +64,8 @@ export interface BarrioMetric {
 
 export interface DashboardSummary {
   generatedAt: string;
+  totalCensoGeneral: number;
+  usuariosActivosEnCenso: number;
   totalVotantes: number;
   duplicatesDetected: number;
   metaGeneral: number;
@@ -169,7 +171,10 @@ export function computeDashboardSummary(
       'documento' | 'zona' | 'junta_directiva_id' | 'barrio_id' | 'vereda_id'
     >
   >,
-  users: Array<Pick<UsuarioSistema, 'rol' | 'junta_directiva_id' | 'is_active'>>,
+  users: Array<
+    Pick<UsuarioSistema, 'rol' | 'junta_directiva_id' | 'is_active'> &
+      Partial<Pick<UsuarioSistema, 'documento' | 'zona' | 'barrio_id'>>
+  >,
   territory?: { juntas?: JuntaDirectiva[]; barrios?: Barrio[] }
 ): DashboardSummary {
   const juntasCatalog =
@@ -182,7 +187,9 @@ export function computeDashboardSummary(
   // 1. Deduplicar simpatizantes por cédula para no contar doble a ninguna persona
   const { unique: uniqueVoters, duplicatesDetected } = deduplicateVoters(voters);
   const totalVotantes = uniqueVoters.length;
-  const porcentajeMeta = computeGoalPercentage(totalVotantes, OFFICIAL_GENERAL_GOAL);
+  const seenDocs = new Set<string>(
+    uniqueVoters.map((v) => String(v.documento || '').trim()).filter(Boolean)
+  );
 
   // 2. Conteos por zona y calidad territorial
   let urbanos = 0;
@@ -220,7 +227,7 @@ export function computeDashboardSummary(
     }
   }
 
-  // 3. Estructura de usuarios separada del censo de votantes
+  // 3. Estructura de usuarios + suma de usuarios activos únicos al Censo General (sin duplicar cédulas)
   const roleStats = new Map<Rol, { total: number; activos: number }>();
   for (const r of ALL_ROLES_ORDER) {
     roleStats.set(r, { total: 0, activos: 0 });
@@ -229,6 +236,7 @@ export function computeDashboardSummary(
   const lideresJDPorJunta = new Map<number, number>();
   const lideresOpPorJunta = new Map<number, number>();
   let usuariosActivos = 0;
+  let usuariosActivosEnCenso = 0;
 
   for (const u of users) {
     const entry = roleStats.get(u.rol) || { total: 0, activos: 0 };
@@ -236,6 +244,27 @@ export function computeDashboardSummary(
     if (u.is_active) {
       entry.activos++;
       usuariosActivos++;
+
+      const userDoc = String(u.documento || '').trim();
+      const alreadyCounted = userDoc ? seenDocs.has(userDoc) : false;
+      if (!alreadyCounted) {
+        if (userDoc) seenDocs.add(userDoc);
+        usuariosActivosEnCenso++;
+        if (u.zona === 'rural') {
+          rurales++;
+        } else {
+          urbanos++;
+        }
+        // Sumar también el voto propio del usuario activo a su Junta/Equipo y Barrio si los tiene asignados
+        if (u.junta_directiva_id != null) {
+          const jId = Number(u.junta_directiva_id);
+          votosPorJunta.set(jId, (votosPorJunta.get(jId) || 0) + 1);
+        }
+        if (u.barrio_id != null) {
+          const bId = Number(u.barrio_id);
+          votosPorBarrio.set(bId, (votosPorBarrio.get(bId) || 0) + 1);
+        }
+      }
     }
     roleStats.set(u.rol, entry);
 
@@ -248,6 +277,9 @@ export function computeDashboardSummary(
       }
     }
   }
+
+  const totalCensoGeneral = totalVotantes + usuariosActivosEnCenso;
+  const porcentajeMeta = computeGoalPercentage(totalCensoGeneral, OFFICIAL_GENERAL_GOAL);
 
   const estructuraPorRol: RoleStructureItem[] = ALL_ROLES_ORDER.map((rol) => {
     const stats = roleStats.get(rol) || { total: 0, activos: 0 };
@@ -325,6 +357,8 @@ export function computeDashboardSummary(
 
   return {
     generatedAt: new Date().toISOString(),
+    totalCensoGeneral,
+    usuariosActivosEnCenso,
     totalVotantes,
     duplicatesDetected,
     metaGeneral: OFFICIAL_GENERAL_GOAL,

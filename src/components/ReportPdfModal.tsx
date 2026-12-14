@@ -39,25 +39,41 @@ export default function ReportPdfModal({
   });
 
   const { unique: uniqueVoters } = deduplicateVoters(voters);
-  const totalVotantes = uniqueVoters.length;
+  const activeSystemUsers = systemUsers.filter((u) => u.is_active);
+  const voterDocSet = new Set(uniqueVoters.map((v) => String(v.documento || '').trim()));
+  const uniqueActiveUsersNotInVoters = activeSystemUsers.filter(
+    (u) => !voterDocSet.has(String(u.documento || '').trim())
+  );
+
+  const totalVotantesPuros = uniqueVoters.length;
+  const totalVotantes = totalVotantesPuros + uniqueActiveUsersNotInVoters.length;
   const avanceMetaGeneral = computeGoalPercentage(totalVotantes, OFFICIAL_GENERAL_GOAL);
-  const urbanos = uniqueVoters.filter((v) => v.zona === 'urbano').length;
-  const rurales = uniqueVoters.filter((v) => v.zona === 'rural').length;
+  const urbanos =
+    uniqueVoters.filter((v) => v.zona === 'urbano').length +
+    uniqueActiveUsersNotInVoters.filter((u) => u.zona !== 'rural').length;
+  const rurales =
+    uniqueVoters.filter((v) => v.zona === 'rural').length +
+    uniqueActiveUsersNotInVoters.filter((u) => u.zona === 'rural').length;
 
-  // Conteo de profesiones y niveles
-  const profesionales = uniqueVoters.filter((v) => v.estudio_realizado === 'profesional' || v.estudio_realizado === 'posgrado').length;
-  const tecnicos = uniqueVoters.filter((v) => v.estudio_realizado === 'tecnico' || v.estudio_realizado === 'tecnologo').length;
-  const bachilleres = uniqueVoters.filter((v) => v.estudio_realizado === 'bachiller' || v.estudio_realizado === 'primaria').length;
+  // Conteo de profesiones y niveles (votantes + estructura activa única)
+  const profesionales =
+    uniqueVoters.filter((v) => v.estudio_realizado === 'profesional' || v.estudio_realizado === 'posgrado').length +
+    uniqueActiveUsersNotInVoters.filter((u) => u.estudio_realizado === 'profesional' || u.estudio_realizado === 'posgrado').length;
+  const tecnicos =
+    uniqueVoters.filter((v) => v.estudio_realizado === 'tecnico' || v.estudio_realizado === 'tecnologo').length +
+    uniqueActiveUsersNotInVoters.filter((u) => u.estudio_realizado === 'tecnico' || u.estudio_realizado === 'tecnologo').length;
 
-  // Barrios cubiertos
-  const barriosCubiertos = new Set(
-    uniqueVoters.filter((v) => v.barrio_id || v.barrio_nombre).map((v) => v.barrio_nombre || v.barrio_id)
-  ).size;
+  // Barrios cubiertos (votantes + estructura activa con barrio)
+  const barriosCubiertos = new Set([
+    ...uniqueVoters.filter((v) => v.barrio_id || v.barrio_nombre).map((v) => v.barrio_nombre || v.barrio_id),
+    ...uniqueActiveUsersNotInVoters.filter((u) => u.barrio_id).map((u) => u.barrio_id),
+  ]).size;
 
-  // Juntas cubiertas
-  const juntasCubiertas = new Set(
-    uniqueVoters.filter((v) => v.junta_directiva_id).map((v) => v.junta_directiva_id)
-  ).size;
+  // Juntas cubiertas (votantes + estructura activa con junta)
+  const juntasCubiertas = new Set([
+    ...uniqueVoters.filter((v) => v.junta_directiva_id).map((v) => v.junta_directiva_id),
+    ...uniqueActiveUsersNotInVoters.filter((u) => u.junta_directiva_id).map((u) => u.junta_directiva_id),
+  ]).size;
 
   // Mapas para resolver nombres reales de barrio/vereda y quién registró cada votante
   const usersById = new Map<string, UsuarioSistema>();
@@ -216,10 +232,10 @@ export default function ReportPdfModal({
             {/* Resumen Ejecutivo de Indicadores Clave */}
             <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 mb-6">
               <div className="p-3.5 bg-slate-50 rounded-xl border border-slate-200 text-center">
-                <span className="text-[10px] font-bold text-slate-500 uppercase tracking-wider block">Total Simpatizantes</span>
+                <span className="text-[10px] font-bold text-slate-500 uppercase tracking-wider block">Censo Total Unificado</span>
                 <span className="text-2xl font-black text-[#001E72] block mt-0.5">{totalVotantes.toLocaleString('es-CO')}</span>
                 <span className="text-[10px] text-slate-500 font-medium block">
-                  Meta {OFFICIAL_GENERAL_GOAL.toLocaleString('es-CO')} ({avanceMetaGeneral.display}) • {urbanos} urb. / {rurales} rur.
+                  {totalVotantesPuros} vot. + {uniqueActiveUsersNotInVoters.length} estruct. • Meta {OFFICIAL_GENERAL_GOAL.toLocaleString('es-CO')} ({avanceMetaGeneral.display})
                 </span>
               </div>
 
@@ -280,11 +296,62 @@ export default function ReportPdfModal({
               </div>
             )}
 
+            {/* Estructura Activa Completa (Todos los Líderes, Secretarias y Equipos Operativos) */}
+            {activeSystemUsers.length > 0 && (
+              <div className="mb-6">
+                <div className="flex items-center justify-between mb-2.5 border-b border-slate-200 pb-2">
+                  <h2 className="text-sm font-black text-slate-900 uppercase tracking-wider flex items-center gap-2">
+                    <Users className="w-4 h-4 text-[#001E72]" /> Estructura Activa de Campaña ({activeSystemUsers.length})
+                  </h2>
+                  <span className="text-xs text-slate-500 font-semibold">Todos los líderes, secretarias y equipos operativos</span>
+                </div>
+                <div className="overflow-x-auto">
+                  <table className="w-full text-left border-collapse text-xs">
+                    <thead>
+                      <tr className="bg-[#001E72] text-white font-bold uppercase text-[10px] tracking-wider">
+                        <th className="p-2 border border-slate-300 w-8 text-center">#</th>
+                        <th className="p-2 border border-slate-300">Nombre Completo</th>
+                        <th className="p-2 border border-slate-300">Cédula</th>
+                        <th className="p-2 border border-slate-300">Teléfono</th>
+                        <th className="p-2 border border-slate-300">Rol en Campaña</th>
+                        <th className="p-2 border border-slate-300">Equipo Operativo / Junta</th>
+                        <th className="p-2 border border-slate-300 text-right">Votantes Registrados</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-200">
+                      {activeSystemUsers.map((u, idx) => {
+                        const registradosCount = uniqueVoters.filter((v) => v.registrado_por === u.id).length;
+                        return (
+                          <tr key={u.id || idx} className={idx % 2 === 0 ? 'bg-white' : 'bg-slate-50'}>
+                            <td className="p-2 border border-slate-200 text-center font-bold text-slate-400">{idx + 1}</td>
+                            <td className="p-2 border border-slate-200 font-bold text-slate-900">
+                              {formatTitleCase(u.nombre_completo)}
+                            </td>
+                            <td className="p-2 border border-slate-200 font-mono text-slate-700">{u.documento}</td>
+                            <td className="p-2 border border-slate-200 font-mono text-slate-700">{u.telefono}</td>
+                            <td className="p-2 border border-slate-200 capitalize font-semibold text-[#0080FF]">
+                              {u.rol.replace(/_/g, ' ')}
+                            </td>
+                            <td className="p-2 border border-slate-200 text-slate-700">
+                              {u.junta_directiva_id ? `Equipo Operativo #${u.junta_directiva_id}` : u.zona === 'rural' ? 'Rural' : 'Comando General'}
+                            </td>
+                            <td className="p-2 border border-slate-200 text-right font-black text-[#001E72]">
+                              {registradosCount}
+                            </td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+            )}
+
             {/* Listado de Simpatizantes y Registro de Hojas de Vida */}
             <div className="mb-6">
               <div className="flex items-center justify-between mb-3 border-b border-slate-200 pb-2">
                 <h2 className="text-sm font-black text-slate-900 uppercase tracking-wider flex items-center gap-2">
-                  <Users className="w-4 h-4 text-[#0080FF]" /> Censo Detallado de Personas ({voters.length})
+                  <Users className="w-4 h-4 text-[#0080FF]" /> Censo Detallado de Simpatizantes ({uniqueVoters.length})
                 </h2>
                 <span className="text-xs text-slate-500 font-semibold">Distrito de Turbo</span>
               </div>

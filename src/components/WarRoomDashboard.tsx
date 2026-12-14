@@ -484,6 +484,10 @@ export default function WarRoomDashboard({ currentUser, allVoters, onLogout, onV
   };
 
   const toggleUserStatus = async (user: UsuarioSistema) => {
+    if (currentUser.rol !== 'gerente_general') {
+      alert('Acción bloqueada: Solo el Gerente General puede dar de baja o reactivar usuarios.');
+      return;
+    }
     if (user.rol === 'gerente_general') {
       alert('Acción bloqueada: Ningún rol puede dar de baja al Gerente General.');
       return;
@@ -540,6 +544,7 @@ ${typeof window !== 'undefined' ? window.location.origin : 'https://electoralsof
 
     const headers = [
       '#',
+      'Tipo / Rol en Campaña',
       'Cédula',
       'Nombre Completo',
       'Teléfono',
@@ -548,7 +553,7 @@ ${typeof window !== 'undefined' ? window.location.origin : 'https://electoralsof
       'Fecha Nacimiento',
       'Zona',
       'Barrio / Vereda',
-      'Junta Directiva',
+      'Junta / Equipo Operativo',
       'Registrado Por',
       'Rol Registrador',
       'Fecha Registro',
@@ -561,7 +566,16 @@ ${typeof window !== 'undefined' ? window.location.origin : 'https://electoralsof
       return `"${safeStr.replace(/"/g, '""')}"`;
     };
 
-    const rows = votersToExport.map((v, idx) => {
+    const seenDocs = new Set<string>();
+    const allRowsData: unknown[][] = [];
+
+    // 1. Todos los simpatizantes del censo de votantes
+    for (const v of votersToExport) {
+      const docKey = String(v.documento || '').trim();
+      if (docKey) {
+        if (seenDocs.has(docKey)) continue;
+        seenDocs.add(docKey);
+      }
       const regUser = v.registrado_por ? usersMap.get(v.registrado_por) : undefined;
       const barrioReal =
         v.barrio_nombre ||
@@ -570,24 +584,56 @@ ${typeof window !== 'undefined' ? window.location.origin : 'https://electoralsof
         (v.vereda_id ? veredasMap.get(Number(v.vereda_id)) || `Vereda ${v.vereda_id}` : '') ||
         'N/A';
 
-      return [
-        idx + 1,
+      allRowsData.push([
+        allRowsData.length + 1,
+        'Simpatizante (Votante)',
         v.documento,
         formatTitleCase(v.nombre_completo),
         v.telefono,
-        v.estudio_realizado,
+        v.estudio_realizado || 'N/A',
         v.profesion ? formatTitleCase(v.profesion) : 'N/A',
         v.fecha_nacimiento || 'N/A',
         v.zona,
         barrioReal,
-        v.junta_directiva_id ? `Junta #${v.junta_directiva_id}` : 'Rural',
+        v.junta_directiva_id ? `Junta / Equipo #${v.junta_directiva_id}` : 'Rural / General',
         regUser ? formatTitleCase(regUser.nombre_completo) : v.registrador_nombre || 'N/A',
         regUser ? regUser.rol.replace(/_/g, ' ') : 'N/A',
         v.created_at ? new Date(v.created_at).toLocaleString('es-CO') : 'N/A',
-      ]
-        .map(escapeCsvCell)
-        .join(',');
-    });
+      ]);
+    }
+
+    // 2. Todos los usuarios activos de la estructura (sin duplicar cédulas)
+    for (const u of systemUsers) {
+      if (!u.is_active) continue;
+      const docKey = String(u.documento || '').trim();
+      if (docKey) {
+        if (seenDocs.has(docKey)) continue;
+        seenDocs.add(docKey);
+      }
+      const barrioReal =
+        (u.barrio_id ? barriosMap.get(Number(u.barrio_id)) || `Barrio ${u.barrio_id}` : '') ||
+        (u.vereda_id ? veredasMap.get(Number(u.vereda_id)) || `Vereda ${u.vereda_id}` : '') ||
+        'Turbo';
+
+      allRowsData.push([
+        allRowsData.length + 1,
+        `Estructura: ${formatTitleCase(u.rol.replace(/_/g, ' '))}`,
+        u.documento,
+        formatTitleCase(u.nombre_completo),
+        u.telefono,
+        u.estudio_realizado || 'N/A',
+        u.profesion ? formatTitleCase(u.profesion) : 'N/A',
+        u.fecha_nacimiento || 'N/A',
+        u.zona || 'urbano',
+        barrioReal,
+        u.junta_directiva_id ? `Junta / Equipo #${u.junta_directiva_id}` : 'Comando General',
+        'Estructura Oficial',
+        u.rol.replace(/_/g, ' '),
+        u.created_at ? new Date(u.created_at).toLocaleString('es-CO') : 'N/A',
+      ]);
+    }
+
+    const rows = allRowsData.map((cols) => cols.map(escapeCsvCell).join(','));
 
     // UTF-8 BOM para que Excel abra acentos y ñ correctamente sin dependencias vulnerables
     const csvContent = '\uFEFF' + [headers.map(escapeCsvCell).join(','), ...rows].join('\r\n');
@@ -595,7 +641,7 @@ ${typeof window !== 'undefined' ? window.location.origin : 'https://electoralsof
     const url = URL.createObjectURL(blob);
     const link = document.createElement('a');
     link.href = url;
-    link.download = `Censo_Electoral_Janier_Lloreda_Turbo_${new Date().toISOString().slice(0, 10)}.csv`;
+    link.download = `Censo_Completo_Janier_Lloreda_Turbo_${new Date().toISOString().slice(0, 10)}.csv`;
     document.body.appendChild(link);
     link.click();
     document.body.removeChild(link);
@@ -794,10 +840,14 @@ ${typeof window !== 'undefined' ? window.location.origin : 'https://electoralsof
                   </span>
                 </div>
                 <div className="text-2xl sm:text-3xl font-black text-slate-950 mt-1">
-                  {totalVotos.toLocaleString('es-CO')}{' '}
+                  {summary.totalCensoGeneral.toLocaleString('es-CO')}{' '}
                   <span className="text-xs font-bold text-[#0369A1]">
                     simpatizantes ({porcentajeDisplay})
                   </span>
+                </div>
+                <div className="text-[11px] font-bold text-[#0369A1] mt-0.5">
+                  Votantes: <strong>{totalVotos.toLocaleString('es-CO')}</strong> + Estructura activa:{' '}
+                  <strong>{summary.usuariosActivosEnCenso.toLocaleString('es-CO')}</strong>
                 </div>
                 <div className="w-full h-1.5 bg-white/80 rounded-full overflow-hidden mt-2 border border-[#38BDF8]/40">
                   <div
@@ -1199,7 +1249,7 @@ ${typeof window !== 'undefined' ? window.location.origin : 'https://electoralsof
                       Estructura de Usuarios por Rol
                     </span>
                     <span className="text-[10px] text-slate-500 font-medium">
-                      Cuentas de campaña (no se suman al censo)
+                      Activos sumados al Censo Registrado (sin duplicar cédulas)
                     </span>
                   </div>
                   <span className="text-[10px] font-black text-[#001E72] bg-blue-50 px-2 py-0.5 rounded border border-blue-200">
@@ -1425,7 +1475,11 @@ ${typeof window !== 'undefined' ? window.location.origin : 'https://electoralsof
                     {systemUsers
                       .filter((u) => roleFilter === 'todos' || u.rol === roleFilter)
                       .map((u) => {
-                        const count = allVoters.filter((v) => v.registrado_por === u.id).length;
+                        const count = liveVoters.filter((v) => v.registrado_por === u.id).length;
+                        const canEditUserRow =
+                          currentUser.rol === 'gerente_general' ||
+                          (currentUser.rol === 'secretaria_general' &&
+                            ['secretaria', 'lider_junta_directiva', 'lider_equipo_operativo', 'lider_barrial', 'lider_veredal'].includes(u.rol));
                         return (
                           <tr key={u.id} className="hover:bg-slate-50/80 transition">
                             <td className="p-3.5">
@@ -1457,12 +1511,16 @@ ${typeof window !== 'undefined' ? window.location.origin : 'https://electoralsof
                             </td>
                             <td className="p-3.5 text-center">
                               <div className="flex items-center justify-center gap-2">
-                                {currentUser.rol === 'gerente_general' && (
+                                {canEditUserRow && (
                                   <button
                                     type="button"
                                     onClick={() => setEditingSystemUser(u)}
                                     className="px-2.5 py-1 bg-[#0080FF] hover:bg-[#0070e0] text-white rounded-lg text-[11px] font-black flex items-center gap-1 transition active:scale-95"
-                                    title="Editar documento, nombre, teléfono o rol (Solo Superadmin)"
+                                    title={
+                                      currentUser.rol === 'gerente_general'
+                                        ? 'Editar documento, nombre, teléfono o rol (Superadmin)'
+                                        : 'Editar nombre, teléfono o datos de contacto (Secretaría General)'
+                                    }
                                   >
                                     <Pencil className="w-3 h-3" />
                                     <span>Editar</span>
@@ -1483,7 +1541,7 @@ ${typeof window !== 'undefined' ? window.location.origin : 'https://electoralsof
                                 >
                                   <Send className="w-3.5 h-3.5" />
                                 </a>
-                                {u.id !== currentUser.id && u.rol !== 'gerente_general' && (
+                                {currentUser.rol === 'gerente_general' && u.id !== currentUser.id && u.rol !== 'gerente_general' && (
                                   <button
                                     onClick={() => toggleUserStatus(u)}
                                     className={`p-1.5 rounded-lg text-xs font-bold transition ${
@@ -1491,7 +1549,7 @@ ${typeof window !== 'undefined' ? window.location.origin : 'https://electoralsof
                                         ? 'bg-red-50 hover:bg-red-100 text-red-600'
                                         : 'bg-[#3FBC24]/10 hover:bg-[#3FBC24]/20 text-[#2f961a]'
                                     }`}
-                                    title={u.is_active ? 'Dar de baja' : 'Reactivar'}
+                                    title={u.is_active ? 'Dar de baja (Solo Admin)' : 'Reactivar (Solo Admin)'}
                                   >
                                     {u.is_active ? 'Baja' : 'Alta'}
                                   </button>
@@ -2349,12 +2407,13 @@ ${typeof window !== 'undefined' ? window.location.origin : 'https://electoralsof
         }}
       />
 
-      {/* Modal Edición de Usuario de Estructura (Exclusivo Superadmin) */}
+      {/* Modal Edición de Usuario de Estructura (Superadmin / Secretaría General limitada) */}
       <EditSystemUserModal
         user={editingSystemUser}
         isOpen={!!editingSystemUser}
         onClose={() => setEditingSystemUser(null)}
         juntas={territory.juntas}
+        actorRol={currentUser.rol}
         onUserUpdated={(updated) => {
           setSystemUsers((prev) =>
             prev.map((item) => (item.id === updated.id ? { ...item, ...updated } : item))

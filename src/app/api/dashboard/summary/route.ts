@@ -34,8 +34,13 @@ export async function GET(req: Request) {
         `${url}/rest/v1/votantes?select=documento,zona,junta_directiva_id,barrio_id,vereda_id&order=created_at.desc`,
         serviceKey
       ),
-      fetchAllSupabaseRows<Pick<UsuarioSistema, 'rol' | 'junta_directiva_id' | 'is_active'>>(
-        `${url}/rest/v1/usuarios_sistema?select=rol,junta_directiva_id,is_active`,
+      fetchAllSupabaseRows<
+        Pick<
+          UsuarioSistema,
+          'documento' | 'rol' | 'zona' | 'junta_directiva_id' | 'barrio_id' | 'is_active'
+        >
+      >(
+        `${url}/rest/v1/usuarios_sistema?select=documento,rol,zona,junta_directiva_id,barrio_id,is_active`,
         serviceKey
       ),
     ]);

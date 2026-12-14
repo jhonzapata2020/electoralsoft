@@ -17,6 +17,7 @@ interface Props {
   isOpen: boolean;
   onClose: () => void;
   juntas: JuntaDirectiva[];
+  actorRol?: Rol;
   onUserUpdated: (updated: UsuarioSistema) => void;
 }
 
@@ -25,8 +26,10 @@ export default function EditSystemUserModal({
   isOpen,
   onClose,
   juntas,
+  actorRol = 'gerente_general',
   onUserUpdated,
 }: Props) {
+  const isSuperAdmin = actorRol === 'gerente_general';
   const [documento, setDocumento] = useState('');
   const [nombre, setNombre] = useState('');
   const [telefono, setTelefono] = useState('');
@@ -71,21 +74,29 @@ export default function EditSystemUserModal({
     setErrorMsg(null);
 
     try {
+      const payload: Record<string, unknown> = {
+        id: user.id,
+        nombre_completo: formatTitleCase(nombre),
+        telefono: telefono.trim(),
+        fecha_nacimiento: fechaNacimiento || null,
+        estudio_realizado: estudio,
+        profesion: profesion.trim() ? formatTitleCase(profesion) : null,
+      };
+
+      // Solo el Gerente General envía cambios de documento, rol, junta o contraseña
+      if (isSuperAdmin) {
+        payload.documento = documento.trim();
+        payload.rol = rol;
+        payload.junta_directiva_id = needsJunta ? Number(juntaId) : null;
+        if (newPassword.trim()) {
+          payload.password = newPassword.trim();
+        }
+      }
+
       const res = await fetch('/api/users', {
         method: 'PATCH',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          id: user.id,
-          documento: documento.trim(),
-          nombre_completo: formatTitleCase(nombre),
-          telefono: telefono.trim(),
-          rol,
-          junta_directiva_id: needsJunta ? Number(juntaId) : null,
-          fecha_nacimiento: fechaNacimiento || null,
-          estudio_realizado: estudio,
-          profesion: profesion.trim() ? formatTitleCase(profesion) : null,
-          password: newPassword.trim() || undefined,
-        }),
+        body: JSON.stringify(payload),
       });
 
       const data = await res.json();
@@ -125,7 +136,7 @@ export default function EditSystemUserModal({
                 Editar Usuario de Estructura
               </h3>
               <p className="text-[11px] text-blue-200 font-medium truncate">
-                Exclusivo Superadmin • {formatTitleCase(user.nombre_completo)}
+                {isSuperAdmin ? 'Modo Superadmin' : 'Edición de Contacto (Secretaría General)'} • {formatTitleCase(user.nombre_completo)}
               </p>
             </div>
           </div>
@@ -162,9 +173,10 @@ export default function EditSystemUserModal({
               type="text"
               inputMode="numeric"
               required
+              disabled={!isSuperAdmin}
               value={documento}
               onChange={(e) => setDocumento(e.target.value)}
-              className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3 py-2.5 text-xs font-bold text-slate-900 font-mono focus:bg-white focus:border-[#0080FF] focus:outline-none"
+              className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3 py-2.5 text-xs font-bold text-slate-900 font-mono focus:bg-white focus:border-[#0080FF] focus:outline-none disabled:opacity-60"
             />
           </div>
 
@@ -203,7 +215,7 @@ export default function EditSystemUserModal({
               <select
                 value={rol}
                 onChange={(e) => setRol(e.target.value as Rol)}
-                disabled={user.rol === 'gerente_general'}
+                disabled={!isSuperAdmin || user.rol === 'gerente_general'}
                 className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3 py-2.5 text-xs font-bold text-slate-900 focus:bg-white focus:border-[#0080FF] focus:outline-none disabled:opacity-60"
               >
                 {user.rol === 'gerente_general' && (
@@ -227,7 +239,8 @@ export default function EditSystemUserModal({
                 <select
                   value={juntaId}
                   onChange={(e) => setJuntaId(Number(e.target.value))}
-                  className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3 py-2.5 text-xs font-bold text-slate-900 focus:bg-white focus:border-[#0080FF] focus:outline-none"
+                  disabled={!isSuperAdmin}
+                  className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3 py-2.5 text-xs font-bold text-slate-900 focus:bg-white focus:border-[#0080FF] focus:outline-none disabled:opacity-60"
                 >
                   {juntas.map((j) => (
                     <option key={j.id} value={j.id}>
@@ -284,18 +297,20 @@ export default function EditSystemUserModal({
             />
           </div>
 
-          <div>
-            <label className="text-xs font-black uppercase text-slate-700 tracking-wider block mb-1">
-              Nueva Contraseña (Opcional)
-            </label>
-            <input
-              type="text"
-              value={newPassword}
-              onChange={(e) => setNewPassword(e.target.value)}
-              placeholder="Dejar en blanco para mantener la actual"
-              className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3 py-2.5 text-xs font-bold text-slate-900 focus:bg-white focus:border-[#0080FF] focus:outline-none"
-            />
-          </div>
+          {isSuperAdmin && (
+            <div>
+              <label className="text-xs font-black uppercase text-slate-700 tracking-wider block mb-1">
+                Nueva Contraseña (Opcional)
+              </label>
+              <input
+                type="text"
+                value={newPassword}
+                onChange={(e) => setNewPassword(e.target.value)}
+                placeholder="Dejar en blanco para mantener la actual"
+                className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3 py-2.5 text-xs font-bold text-slate-900 focus:bg-white focus:border-[#0080FF] focus:outline-none"
+              />
+            </div>
+          )}
 
           <div className="pt-2 flex items-center gap-2">
             <button

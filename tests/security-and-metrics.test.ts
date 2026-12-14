@@ -86,14 +86,20 @@ test('1. Autorización por rol y territorio (sin confiar en datos del cliente)',
   assert.equal(canDeleteVoter(secJunta1), false);
   assert.equal(canDeleteVoter(lider1), false);
 
-  // Protección del Gerente General frente a otros roles
+  // Protección del Gerente General y regla de Baja exclusiva del Gerente General
   assert.equal(canModifyUser(secGen, gerente, { is_active: false }).allowed, false);
   assert.equal(canModifyUser(coord, gerente, { is_active: false }).allowed, false);
   assert.equal(canModifyUser(secJunta1, gerente, { is_active: false }).allowed, false);
   assert.equal(canModifyUser(gerente, gerente, { is_active: false }).allowed, false);
   assert.equal(canModifyUser(gerente, gerente, { documento: '1001' }).allowed, true);
-  assert.equal(canModifyUser(secGen, lider1, { is_active: false }).allowed, true);
+  // Secretaria General NO puede dar de baja a nadie, pero SÍ puede editar contacto de secretarias y líderes
+  assert.equal(canModifyUser(secGen, lider1, { is_active: false }).allowed, false);
+  assert.equal(canModifyUser(secGen, secJunta1, {}).allowed, true);
+  assert.equal(canModifyUser(secGen, lider1, {}).allowed, true);
+  assert.equal(canModifyUser(secGen, coord, {}).allowed, false);
   assert.equal(canModifyUser(secGen, lider1, { documento: '9999' }).allowed, false);
+  assert.equal(canModifyUser(gerente, lider1, { is_active: false }).allowed, true);
+  assert.equal(canModifyUser(secJunta1, lider1, {}).allowed, false);
   assert.equal(canModifyUser(lider2, lider1, { is_active: false }).allowed, false);
 
   // Creación y promoción de roles: Gerente General bloqueado en API incluso para otro Gerente General
@@ -203,25 +209,32 @@ test('4. Escala > 1.000 registros, deduplicación, separación de usuarios y cal
   syntheticVoters.push({ ...syntheticVoters[1] });
   syntheticVoters.push({ ...syntheticVoters[2] });
 
-  const syntheticUsers: Array<Pick<UsuarioSistema, 'rol' | 'junta_directiva_id' | 'is_active'>> = [
-    { rol: 'gerente_general', junta_directiva_id: null, is_active: true },
-    { rol: 'secretaria_general', junta_directiva_id: null, is_active: true },
-    { rol: 'coordinador', junta_directiva_id: null, is_active: true },
-    { rol: 'secretaria', junta_directiva_id: 1, is_active: true },
-    { rol: 'lider_junta_directiva', junta_directiva_id: 1, is_active: true },
-    { rol: 'lider_equipo_operativo', junta_directiva_id: 1, is_active: true },
-    { rol: 'lider_barrial', junta_directiva_id: 1, is_active: true },
-    { rol: 'lider_barrial', junta_directiva_id: 2, is_active: false },
-    { rol: 'lider_veredal', junta_directiva_id: null, is_active: true },
+  const syntheticUsers: Array<
+    Pick<UsuarioSistema, 'rol' | 'junta_directiva_id' | 'is_active' | 'documento' | 'zona'>
+  > = [
+    { documento: '90001', zona: 'urbano', rol: 'gerente_general', junta_directiva_id: null, is_active: true },
+    { documento: '90002', zona: 'urbano', rol: 'secretaria_general', junta_directiva_id: null, is_active: true },
+    { documento: '90003', zona: 'urbano', rol: 'coordinador', junta_directiva_id: null, is_active: true },
+    { documento: '90004', zona: 'urbano', rol: 'secretaria', junta_directiva_id: 1, is_active: true },
+    { documento: '90005', zona: 'urbano', rol: 'lider_junta_directiva', junta_directiva_id: 1, is_active: true },
+    { documento: '90006', zona: 'urbano', rol: 'lider_equipo_operativo', junta_directiva_id: 1, is_active: true },
+    { documento: '90007', zona: 'urbano', rol: 'lider_barrial', junta_directiva_id: 1, is_active: true },
+    // Usuario inactivo: NO debe sumarse al Censo Registrado
+    { documento: '90008', zona: 'urbano', rol: 'lider_barrial', junta_directiva_id: 2, is_active: false },
+    // Usuario activo cuya cédula ya existe en votantes: NO debe contarse doble
+    { documento: '10000001', zona: 'rural', rol: 'lider_veredal', junta_directiva_id: null, is_active: true },
   ];
 
   const summary = computeDashboardSummary(syntheticVoters, syntheticUsers);
 
-  // Nunca sumar usuarios como votantes y nunca truncar en 1.000
+  // Votantes puros siguen en 1250; Censo General suma los 7 usuarios activos únicos (sin duplicar 10000001 ni contar inactivos)
   assert.equal(summary.totalVotantes, 1250);
+  assert.equal(summary.usuariosActivosEnCenso, 7);
+  assert.equal(summary.totalCensoGeneral, 1257);
   assert.equal(summary.duplicatesDetected, 3);
-  assert.equal(summary.urbanos, 1100);
+  assert.equal(summary.urbanos, 1107);
   assert.equal(summary.rurales, 150);
+  assert.equal(summary.urbanos + summary.rurales, summary.totalCensoGeneral);
   assert.equal(summary.sinBarrioAsignado, 2); // i=1 urbano sin barrio + i=1250 rural sin vereda
   assert.equal(summary.totalUsuariosEstructura, 9);
   assert.equal(summary.usuariosActivos, 8);

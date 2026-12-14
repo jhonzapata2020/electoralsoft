@@ -384,6 +384,14 @@ export function canModifyUser(
     }
   }
 
+  // Dar de baja o reactivar cuentas es exclusivo del Gerente General
+  if (changes.is_active !== undefined && actor.rol !== 'gerente_general') {
+    return {
+      allowed: false,
+      reason: 'Permiso denegado: Solo el Gerente General puede dar de baja o reactivar usuarios.',
+    };
+  }
+
   // Campos sensibles exclusivos del Gerente General
   const touchesSensitive =
     changes.documento !== undefined ||
@@ -395,10 +403,28 @@ export function canModifyUser(
     return { allowed: false, reason: 'Solo el Gerente General puede editar cédula, rol, junta o contraseña.' };
   }
 
-  // Secretaria de equipo solo puede gestionar usuarios de su propia junta
+  // Secretaria de junta no puede editar ni dar de baja a usuarios
   if (actor.rol === 'secretaria') {
-    if (!actor.junta_directiva_id || Number(target.junta_directiva_id) !== Number(actor.junta_directiva_id)) {
-      return { allowed: false, reason: 'Solo puedes gestionar usuarios de tu propia Junta / Equipo Operativo.' };
+    return {
+      allowed: false,
+      reason: 'Permiso denegado: Las secretarias de equipo no tienen permiso para editar usuarios.',
+    };
+  }
+
+  // Secretaria General solo puede editar datos de contacto/perfil de secretarias de junta y líderes
+  if (actor.rol === 'secretaria_general') {
+    const editableBySecGen: Rol[] = [
+      'secretaria',
+      'lider_junta_directiva',
+      'lider_equipo_operativo',
+      'lider_barrial',
+      'lider_veredal',
+    ];
+    if (!editableBySecGen.includes(target.rol)) {
+      return {
+        allowed: false,
+        reason: 'Permiso denegado: Secretaría General solo puede editar datos de secretarias de equipo y líderes.',
+      };
     }
   }
 
